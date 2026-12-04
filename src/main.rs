@@ -1,6 +1,7 @@
 #![recursion_limit = "256"]
 mod engine;
 mod service;
+mod settings;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod tray;
 mod usage_chart;
@@ -11,10 +12,11 @@ use std::time::Duration;
 const BG: u32 = 0xf2f5f8;
 const INK: u32 = 0x203144;
 const ACCENT: u32 = 0x12675f;
-const NAV: [(&str, &str); 3] = [
+const NAV: [(&str, &str); 4] = [
     ("overview", "连接"),
     ("stats", "用量统计"),
     ("logs", "请求日志"),
+    ("settings", "设置"),
 ];
 struct Panel {
     svc: Option<Service>,
@@ -28,8 +30,8 @@ struct Panel {
     period: usize,
     page: usize,
     model: String,
-    editing: bool,
-    port: String,
+    editing: Option<&'static str>,
+    draft: String,
     focus: FocusHandle,
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     tray: Option<tray::Tray>,
@@ -86,8 +88,8 @@ impl Panel {
             period: 0,
             page: 0,
             model: String::new(),
-            editing: false,
-            port: String::new(),
+            editing: None,
+            draft: String::new(),
             focus,
             #[cfg(any(target_os = "macos", target_os = "windows"))]
             tray,
@@ -117,6 +119,24 @@ impl Panel {
             match v["event"].as_str() {
                 Some("state") => {
                     self.message = text(&v, "message");
+                    let cfg = &v["settings"];
+                    if self.state["settings"]["usage_period"] != cfg["usage_period"] {
+                        self.period = PERIODS
+                            .iter()
+                            .position(|(id, _)| cfg["usage_period"] == *id)
+                            .unwrap_or(0);
+                        self.page = 0;
+                        if self.tab == 1 {
+                            self.load()
+                        }
+                    }
+                    if self.state["settings"]["errors_only"] != cfg["errors_only"] {
+                        self.errors = cfg["errors_only"].as_bool().unwrap_or(true);
+                        self.cursors = vec![0];
+                        if self.tab == 2 {
+                            self.load()
+                        }
+                    }
                     self.state = v;
                     #[cfg(any(target_os = "macos", target_os = "windows"))]
                     if let Some(t) = &self.tray {
@@ -158,29 +178,24 @@ impl Panel {
             }
         }
     }
-    fn apply_port(&mut self) {
-        if let Ok(p) = self.port.parse::<u16>()
-            && p != 0
-        {
-            self.send(json!({"op":"port","port":p}));
-            self.editing = false;
+    fn save_number(&mut self) {
+        let Some(field) = self.editing else { return };
+        let (max, hint) = if field == "port" {
+            (65535, "请输入 1 至 65535 的端口号")
         } else {
-            self.message = "请输入 1 至 65535 的端口号".into()
+            (3600, "请输入 1 至 3600 秒")
+        };
+        match self.draft.parse::<u64>() {
+            Ok(n) if (1..=max).contains(&n) => {
+                self.send(json!({"op":"setting","field":field,"value":n}));
+                self.editing = None
+            }
+            _ => self.message = hint.into(),
         }
     }
     fn action(&mut self, id: &str, w: &mut Window, cx: &mut Context<Self>) {
         match id {
-            "overview" | "stats" | "logs" => {
-                self.tab = if id == "overview" {
-                    0
-                } else if id == "stats" {
-                    1
-                } else {
-                    2
-                };
-                self.editing = false;
-                self.load()
-            }
+            id if NAV.iter().any(|(key,_)| *key==id) => { self.tab=NAV.iter().position(|(key,_)|*key==id).unwrap();self.editing=None;self.load() }
             "toggle" => self.send(json!({"op":if self.running(){"stop"}else{"start"}})),
             "copy" => self.send(json!({"op":"copy"})),
             "url" => {
@@ -196,13 +211,10 @@ impl Panel {
                 cx.write_to_clipboard(ClipboardItem::new_string(text(&self.state, "code")));
                 cx.open_url("https://github.com/login/device")
             }
-            "port" => {
-                self.port.clear();
-                self.editing = true;
-                self.focus.focus(w)
-            }
-            "apply" => self.apply_port(),
-            "cancel" => self.editing = false,
+            "port"|"timeout_seconds"=>{self.draft.clear();self.editing=Some(if id=="port"{"port"}else{"timeout_seconds"});self.focus.focus(w)}
+            "apply"=>self.save_number(), "cancel"=>self.editing=None,
+            "start_proxy"|"errors_only"=>self.send(json!({"op":"setting","field":id,"value":!self.state["settings"][id].as_bool().unwrap_or(true)})),
+            "usage_period"=>{let i=PERIODS.iter().position(|(key,_)|self.state["settings"][id]==*key).unwrap_or(0);self.send(json!({"op":"setting","field":id,"value":PERIODS[(i+1)%PERIODS.len()].0}));}
             "refresh" => self.load(),
             "filter" => {
                 self.errors = !self.errors;
@@ -388,24 +400,99 @@ impl Panel {
                     )
                     .when(!notice.is_empty(), |r| r.child(notice)),
             )
+    }
+    fn settings_page(&self, cx: &Context<Self>) -> Div {
+        let cfg = &self.state["settings"];
+        let numeric = |field: &'static str, title: &'static str, unit: &str| {
+            let val = cfg[field]
+                .as_u64()
+                .map(|n| n.to_string())
+                .unwrap_or_else(|| "—".into());
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(div().child(format!("{title}：{val}{unit}")))
+                .child(if self.editing == Some(field) {
+                    row()
+                        .items_center()
+                        .child(format!("新值：{}▏", self.draft))
+                        .child(self.button("apply", "保存", cx))
+                        .child(self.button("cancel", "取消", cx))
+                } else {
+                    row().child(self.button(field, "修改", cx))
+                })
+        };
+        let period = PERIODS
+            .iter()
+            .find(|(k, _)| cfg["usage_period"] == *k)
+            .map(|p| p.1)
+            .unwrap_or("日");
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
             .child(
                 card()
-                    .child(heading("监听端口"))
-                    .child(if self.editing {
-                        format!("输入新端口：{}▏  ·  Enter 保存 / Esc 取消", self.port)
-                    } else {
-                        format!(
-                            "127.0.0.1  :  {}",
-                            self.state["port"].as_u64().unwrap_or(4141)
-                        )
+                    .child(heading("代理设置"))
+                    .child(numeric("port", "默认监听端口", ""))
+                    .when(self.state["port_override"] == true, |r| {
+                        r.child(div().text_sm().child(format!(
+                            "本次启动使用 COPILOT_PROXY_PORT：{}。修改默认端口不会覆盖环境变量。",
+                            self.state["port"]
+                        )))
                     })
-                    .child(if self.editing {
-                        row()
-                            .child(self.button("apply", "保存", cx))
-                            .child(self.button("cancel", "取消", cx))
-                    } else {
-                        row().child(self.button("port", "修改端口", cx))
-                    }),
+                    .child(numeric("timeout_seconds", "上游请求超时", " 秒"))
+                    .child(self.button(
+                        "start_proxy",
+                        format!(
+                            "打开应用时启动代理：{}",
+                            if cfg["start_proxy"] == true {
+                                "开"
+                            } else {
+                                "关"
+                            }
+                        ),
+                        cx,
+                    )),
+            )
+            .child(
+                card().child(heading("默认显示方式")).child(
+                    row()
+                        .child(self.button("usage_period", format!("用量统计周期：{period}"), cx))
+                        .child(self.button(
+                            "errors_only",
+                            format!(
+                                "请求日志：{}",
+                                if cfg["errors_only"] == true {
+                                    "仅错误"
+                                } else {
+                                    "全部请求"
+                                }
+                            ),
+                            cx,
+                        )),
+                ),
+            )
+            .child(
+                card()
+                    .child(heading("本机存储"))
+                    .child(format!("数据目录：{}", text(&self.state, "data_dir")))
+                    .child(
+                        div().text_sm().child(
+                            self.svc
+                                .as_ref()
+                                .map(|svc| {
+                                    if svc.notice.is_empty() {
+                                        "凭据保存至系统凭据库"
+                                    } else {
+                                        svc.notice.as_str()
+                                    }
+                                })
+                                .unwrap_or("—")
+                                .to_owned(),
+                        ),
+                    ),
             )
     }
     fn report(&self, cx: &Context<Self>) -> Div {
@@ -569,17 +656,17 @@ impl Render for Panel {
             .id("viewport")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|s, e: &KeyDownEvent, _, cx| {
-                if !s.editing {
+                if s.editing.is_none() {
                     return;
                 }
                 match e.keystroke.key.as_str() {
-                    "enter" => s.apply_port(),
-                    "escape" => s.editing = false,
+                    "enter" => s.save_number(),
+                    "escape" => s.editing = None,
                     "backspace" => {
-                        s.port.pop();
+                        s.draft.pop();
                     }
-                    d if d.len() == 1 && d.as_bytes()[0].is_ascii_digit() && s.port.len() < 5 => {
-                        s.port.push_str(d)
+                    d if d.len() == 1 && d.as_bytes()[0].is_ascii_digit() && s.draft.len() < 5 => {
+                        s.draft.push_str(d)
                     }
                     _ => (),
                 }
@@ -611,6 +698,8 @@ impl Render for Panel {
                             .when(self.svc.is_some(), |r| {
                                 r.child(if self.tab == 0 {
                                     self.overview(cx)
+                                } else if self.tab == 3 {
+                                    self.settings_page(cx)
                                 } else {
                                     self.report(cx)
                                 })

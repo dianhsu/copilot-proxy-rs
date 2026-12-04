@@ -4,11 +4,13 @@ mod catalog;
 mod proxy;
 mod store;
 mod stream;
+use crate::settings::Settings;
 use anyhow::{Context, Result};
 use auth::Account;
 use axum::Router;
 use hyper_util::{rt::TokioIo, service::TowerToHyperService};
 use serde_json::{Value as V, json};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::{
     io,
     path::{Path, PathBuf},
@@ -23,6 +25,7 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 #[derive(Clone)]
 struct Shared {
+    timeout: Arc<AtomicU64>,
     client: reqwest::Client,
     base: String,
     key: String,
@@ -32,6 +35,7 @@ struct Shared {
 impl Shared {
     fn new(dir: &Path, key: String, account: Option<Arc<Account>>) -> Result<Self> {
         Ok(Self {
+            timeout: Arc::new(AtomicU64::new(Settings::default().timeout_seconds)),
             client: reqwest::Client::builder()
                 .user_agent("copilot-local-proxy")
                 .timeout(Duration::from_secs(240))
@@ -113,32 +117,6 @@ enum Login {
     Code(String),
     Done(Result<Arc<Account>>),
 }
-fn settings_port(path: &Path) -> Result<u16> {
-    if let Some(v) = std::env::var_os("COPILOT_PROXY_PORT") {
-        return v
-            .to_string_lossy()
-            .parse::<u16>()
-            .ok()
-            .filter(|n| *n > 0)
-            .context("无效的 COPILOT_PROXY_PORT");
-    }
-    match std::fs::read(path) {
-        Ok(bytes) => serde_json::from_slice::<V>(&bytes)?["port"]
-            .as_u64()
-            .and_then(|n| u16::try_from(n).ok())
-            .filter(|n| *n > 0)
-            .context("保存的端口无效"),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(4141),
-        Err(e) => Err(e.into()),
-    }
-}
-fn save_port(path: &Path, p: u16) -> Result<()> {
-    use io::Write;
-    let mut f = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
-    write!(f, "{}", json!({"port":p}))?;
-    f.persist(path)?;
-    Ok(())
-}
 pub async fn run(
     dir: PathBuf,
     session: V,
@@ -166,19 +144,33 @@ pub async fn run(
     let path = dir.join("settings.json");
     let (l_tx, mut l_rx) = unbounded_channel();
     let mut listener = Listener::new();
-    let mut stopped = false;
+    let mut stopped;
     let mut busy = false;
     let mut code = String::new();
-    let init = settings_port(&path);
-    let mut port = *init.as_ref().unwrap_or(&4141);
+    let mut settings = Settings::load(&path)?;
+    st.timeout
+        .store(settings.timeout_seconds, Ordering::Relaxed);
+    let override_raw = std::env::var_os("COPILOT_PROXY_PORT");
+    let init = match &override_raw {
+        Some(v) => v
+            .to_string_lossy()
+            .parse::<u16>()
+            .ok()
+            .filter(|n| *n > 0)
+            .context("无效的 COPILOT_PROXY_PORT"),
+        None => Ok(settings.port),
+    };
+    let mut port = *init.as_ref().unwrap_or(&settings.port);
+    stopped = !settings.start_proxy;
     let mut message = match init {
-        Ok(_) => listener.change(&st, port, || Ok(())).await.err(),
+        Ok(_) if !stopped => listener.change(&st, port, || Ok(())).await.err(),
+        Ok(_) => None,
         Err(e) => Some(e),
     }
     .map(|e| e.to_string())
     .unwrap_or_default();
     loop {
-        let _=events.send(json!({"event":"state","running":listener.port.is_some(),"port":port,"connected":st.account.read().unwrap().is_some(),"busy":busy,"code":code,"message":message}));
+        let _=events.send(json!({"event":"state","running":listener.port.is_some(),"port":port,"settings":settings,"port_override":override_raw.is_some(),"data_dir":dir,"connected":st.account.read().unwrap().is_some(),"busy":busy,"code":code,"message":message}));
         enum Event {
             Login(Login),
             Command(V),
@@ -219,19 +211,31 @@ pub async fn run(
                             stopped = true;
                             message.clear()
                         }
-                        "port" => {
-                            let p = c["port"]
-                                .as_u64()
-                                .and_then(|n| u16::try_from(n).ok())
-                                .filter(|n| *n > 0)
-                                .context("无效端口")?;
-                            if stopped {
-                                save_port(&path, p)?
+                        "setting" | "port" => {
+                            let (field, value) = if c["op"] == "port" {
+                                ("port", &c["port"])
                             } else {
-                                listener.change(&st, p, || save_port(&path, p)).await?
+                                (adapter::s(&c["field"]), &c["value"])
+                            };
+                            let next = settings.changed(field, value)?;
+                            if field == "port" && override_raw.is_none() {
+                                if stopped {
+                                    next.save(&path)?
+                                } else {
+                                    listener.change(&st, next.port, || next.save(&path)).await?
+                                }
+                                port = next.port;
+                            } else {
+                                next.save(&path)?;
                             }
-                            port = p;
-                            message = "端口已保存".into()
+                            st.timeout.store(next.timeout_seconds, Ordering::Relaxed);
+                            settings = next;
+                            message = if field == "port" && override_raw.is_some() {
+                                "默认端口已保存，本次运行仍由环境变量指定端口"
+                            } else {
+                                "设置已保存"
+                            }
+                            .into();
                         }
                         "copy" => {
                             events.send(json!({"event":"key","key":st.key}))?;

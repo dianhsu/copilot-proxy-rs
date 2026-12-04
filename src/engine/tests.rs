@@ -494,7 +494,11 @@ async fn stopping_interrupts_live_stream() {
 async fn desktop_lifecycle_reuses_key_and_persists_port() {
     let d = tempdir().unwrap();
     let p = port().await;
-    save_port(&d.path().join("settings.json"), p).unwrap();
+    Settings::default()
+        .changed("port", &json!(p))
+        .unwrap()
+        .save(&d.path().join("settings.json"))
+        .unwrap();
     let (tx, rx) = unbounded_channel();
     let (events, inbox) = std::sync::mpsc::channel();
     let work = tokio::spawn(run(
@@ -531,6 +535,18 @@ async fn desktop_lifecycle_reuses_key_and_persists_port() {
     assert_eq!(saved["port"], new);
     tx.send(json!({"op":"start"})).unwrap();
     assert_eq!(next(&inbox, "state").await["running"], true);
+    for (field, value) in [
+        ("start_proxy", json!(false)),
+        ("timeout_seconds", json!(30)),
+        ("usage_period", json!("month")),
+        ("errors_only", json!(false)),
+    ] {
+        tx.send(json!({"op":"setting","field":field,"value":value}))
+            .unwrap();
+        let state = next(&inbox, "state").await;
+        assert_eq!(state["settings"][field], value);
+        assert_eq!(state["running"], true);
+    }
     drop(tx);
     work.await.unwrap().unwrap();
     assert!(
@@ -538,4 +554,19 @@ async fn desktop_lifecycle_reuses_key_and_persists_port() {
             .await
             .is_err()
     );
+    let (tx, rx) = unbounded_channel();
+    let (events, inbox) = std::sync::mpsc::channel();
+    let work = tokio::spawn(run(
+        d.path().into(),
+        json!({"key":"previous-key"}),
+        rx,
+        events,
+    ));
+    let state = next(&inbox, "state").await;
+    assert_eq!(state["running"], false);
+    assert_eq!(state["settings"]["timeout_seconds"], 30);
+    assert_eq!(state["settings"]["usage_period"], "month");
+    assert_eq!(state["settings"]["errors_only"], false);
+    drop(tx);
+    work.await.unwrap().unwrap();
 }

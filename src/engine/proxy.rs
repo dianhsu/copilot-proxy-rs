@@ -275,7 +275,9 @@ async fn forward(
             (body.clone(), Names::new())
         };
         let dispatch = |tok: &str| {
-            let b = build(&st.client, method.clone(), format!("{}{ep}", st.base), tok);
+            let b = build(&st.client, method.clone(), format!("{}{ep}", st.base), tok).timeout(
+                Duration::from_secs(st.timeout.load(super::Ordering::Relaxed)),
+            );
             if post { b.json(&payload) } else { b }
         };
         t.upstream = Some(ep.into());
@@ -362,9 +364,12 @@ pub async fn handle(State(st): State<Shared>, req: Request) -> Response {
     };
     let mut t = Some(Trace::new(st.db.clone(), req.method().as_str(), &path));
     let id = t.as_ref().unwrap().id.clone();
-    let result = tokio::time::timeout(Duration::from_secs(240), forward(st, req, &mut t, &path))
-        .await
-        .unwrap_or_else(|_| Err(err(504, "request_timeout")));
+    let result = tokio::time::timeout(
+        Duration::from_secs(st.timeout.load(super::Ordering::Relaxed)),
+        forward(st, req, &mut t, &path),
+    )
+    .await
+    .unwrap_or_else(|_| Err(err(504, "request_timeout")));
     let mut resp = match result {
         Ok(r) => r,
         Err((code, msg)) => {
