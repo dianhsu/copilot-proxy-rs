@@ -2,11 +2,25 @@
 
 桌面界面和代理后台都用 Rust 实现，运行在同一个进程内。GPUI 管理窗口与菜单栏，Tokio / Axum 处理本机 HTTP，reqwest 连接上游，rusqlite 保存统计和日志。构建、测试和运行均不需要 Node.js、npm、Electron 或 WebView。
 
+## 安装
+
+在 GitHub Releases 选择对应系统和架构：
+
+| 平台 | 安装方式 | 卸载方式 |
+| --- | --- | --- |
+| macOS Apple 芯片 | 打开 `.dmg`，将 Copilot Proxy 拖入 Applications | 退出后将应用移至废纸篓 |
+| Windows x64 / ARM64 | 双击相应 `.msi`，安装后从开始菜单启动 | 系统设置 → 应用 → 已安装的应用 |
+| Linux x64 / ARM64 | 在下载目录执行 `sudo apt install ./copilot-proxy-linux-x64.deb`（ARM64 换成 `arm64`），从应用菜单启动 | `sudo apt remove copilot-proxy-rs` |
+
+Linux 包以 Ubuntu 24.04 为构建基线；较旧发行版可能无法满足运行库版本。Windows 安装包未做 Authenticode 签名；macOS 应用使用 ad-hoc 签名，未公证。安装包不负责删除用户保存的配置、凭据或历史数据。
+
 ## 启动与打包
 
 macOS 安装 Rust（本机验证为 1.100）和 Command Line Tools，然后运行 `cargo run --locked`。首次使用点「连接 GitHub」，在浏览器中输入设备码授权。复制 Base URL 与本地 API Key 到客户端。
 
 运行 `./scripts/package-macos.sh` 生成 `target/release/Copilot Proxy.app`；`PROFILE=debug ./scripts/package-macos.sh` 生成调试包。包内只有一个应用可执行文件，本机使用 ad-hoc 签名；未做 Developer ID 签名和公证。
+
+原生打包入口：macOS `./scripts/package-dmg.sh`；Ubuntu `./scripts/package-deb.sh`（需要 `dpkg-dev` 和 `desktop-file-utils`）；Windows `./scripts/package-msi.ps1 -Arch x64` 或 `arm64`（在对应架构构建机运行，需要 .NET SDK）。产物保存在 `dist/`。
 
 ## 设置
 
@@ -33,6 +47,6 @@ cargo test --locked
 
 ## GitHub Actions
 
-`Desktop CI` 在推送到 `main`、打开或更新 PR、推送 `v*` 标签时运行，也可手动触发。macOS ARM64、Windows x64 / ARM64、Linux x64 / ARM64 分别执行格式检查、Clippy、测试和打包。成功后可在该次运行的 **Artifacts** 下载对应的 ZIP 或 tar.gz。普通构建使用 debug；推送与 Cargo 版本一致的新 `v*` 标签后，五个原生 release 构建及测试必须全部成功，工作流才会发布正式 GitHub Release，并附上五个压缩包及 SHA-256 校验文件。
+`Desktop CI` 在推送到 `main`、打开或更新 PR、推送 `v*` 标签时运行，也可手动触发。macOS ARM64、Windows x64 / ARM64、Linux x64 / ARM64 分别执行格式检查、Clippy、测试和打包。成功后可在该次运行的 **Artifacts** 下载对应的 DMG、MSI 或 DEB。普通构建使用 debug；推送与 Cargo 版本一致的新 `v*` 标签后，五个原生 release 构建及测试必须全部成功，工作流才会发布正式 GitHub Release，并附上五个原生安装包及 SHA-256 校验文件。
 
 Linux 包基于 Ubuntu 24.04，需要 X11 或 Wayland 桌面、Vulkan 驱动及系统字体、xkbcommon、OpenSSL 等动态库。Linux 版本关闭窗口即退出，不创建托盘图标，登录凭据只保存在本次进程内。macOS 仅提供 Apple 芯片版本。

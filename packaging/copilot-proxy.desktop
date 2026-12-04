@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Copilot Proxy
+Name[zh_CN]=Copilot 本地代理
+Exec=/usr/bin/copilot-proxy-rs
+Icon=network-server
+Terminal=false
+Categories=Network;Utility;

@@ -1,0 +1,17 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Copilot Proxy" Manufacturer="Dianhsu" Version="$(var.Version)" UpgradeCode="B53E8044-4BFE-4937-8325-69F9B2411F08" Scope="perMachine">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Copilot Proxy is installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Copilot Proxy">
+        <Component Id="App" Guid="*">
+          <File Id="AppExe" Source="$(var.Binary)" KeyPath="yes">
+            <Shortcut Id="StartMenuShortcut" Directory="ProgramMenuFolder" Name="Copilot Proxy" WorkingDirectory="INSTALLFOLDER" Advertise="yes" />
+          </File>
+        </Component>
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+    <Feature Id="Main" Title="Copilot Proxy" Level="1"><ComponentRef Id="App" /></Feature>
+  </Package>
+</Wix>
