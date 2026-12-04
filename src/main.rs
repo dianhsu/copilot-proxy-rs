@@ -22,6 +22,9 @@ struct Panel {
     svc: Option<Service>,
     state: Value,
     message: String,
+    checking_update: bool,
+    update_message: String,
+    release_url: Option<String>,
     tab: usize,
     logs: Value,
     usage: Value,
@@ -80,6 +83,9 @@ impl Panel {
             svc,
             state: Value::Null,
             message,
+            checking_update: false,
+            update_message: String::new(),
+            release_url: None,
             tab: 0,
             logs: Value::Null,
             usage: Value::Null,
@@ -143,6 +149,11 @@ impl Panel {
                         t.state(self.running(), self.state["port"].as_u64().unwrap_or(0))
                     }
                 }
+                Some("update_result") => {
+                    self.checking_update = false;
+                    self.update_message = text(&v, "message");
+                    self.release_url = v["url"].as_str().map(str::to_owned);
+                }
                 Some("key") => {
                     if let Some(k) = v["key"].as_str() {
                         cx.write_to_clipboard(ClipboardItem::new_string(k.to_owned()));
@@ -197,6 +208,13 @@ impl Panel {
         match id {
             id if NAV.iter().any(|(key,_)| *key==id) => { self.tab=NAV.iter().position(|(key,_)|*key==id).unwrap();self.editing=None;self.load() }
             "toggle" => self.send(json!({"op":if self.running(){"stop"}else{"start"}})),
+            "check_update" if !self.checking_update => {
+                self.checking_update=true;
+                self.release_url=None;
+                self.update_message.clear();
+                self.send(json!({"op":"check_update"}));
+            }
+            "open_release" => {if let Some(url)=&self.release_url { cx.open_url(url); }}
             "copy" => self.send(json!({"op":"copy"})),
             "url" => {
                 cx.write_to_clipboard(ClipboardItem::new_string(self.url()));
@@ -432,6 +450,25 @@ impl Panel {
             .flex()
             .flex_col()
             .gap_4()
+            .child(
+                card()
+                    .child(heading("软件更新"))
+                    .child(concat!("当前版本：v", env!("CARGO_PKG_VERSION")))
+                    .child(
+                        row()
+                            .items_center()
+                            .when(self.checking_update, |r| r.child("正在检查更新…"))
+                            .when(!self.checking_update, |r| {
+                                r.child(self.button("check_update", "检查更新", cx))
+                            })
+                            .when(self.release_url.is_some(), |r| {
+                                r.child(self.button("open_release", "查看新版本并下载", cx))
+                            }),
+                    )
+                    .when(!self.update_message.is_empty(), |r| {
+                        r.child(div().text_sm().child(self.update_message.clone()))
+                    }),
+            )
             .child(
                 card()
                     .child(heading("代理设置"))

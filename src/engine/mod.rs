@@ -4,6 +4,7 @@ mod catalog;
 mod proxy;
 mod store;
 mod stream;
+mod update;
 use crate::settings::Settings;
 use anyhow::{Context, Result};
 use auth::Account;
@@ -143,6 +144,7 @@ pub async fn run(
     }
     let path = dir.join("settings.json");
     let (l_tx, mut l_rx) = unbounded_channel();
+    let mut update_task: Option<JoinHandle<()>> = None;
     let mut listener = Listener::new();
     let mut stopped;
     let mut busy = false;
@@ -236,6 +238,16 @@ pub async fn run(
                                 "设置已保存"
                             }
                             .into();
+                        }
+                        "check_update" => {
+                            if update_task.as_ref().is_none_or(JoinHandle::is_finished) {
+                                let client = st.client.clone();
+                                let tx = events.clone();
+                                update_task = Some(tokio::spawn(async move {
+                                    let (message, url) = update::check(&client).await.unwrap_or_else(|e| (format!("检查失败：{e}"), None));
+                                    let _ = tx.send(json!({"event":"update_result", "message":message, "url":url}));
+                                }));
+                            }
                         }
                         "copy" => {
                             events.send(json!({"event":"key","key":st.key}))?;
