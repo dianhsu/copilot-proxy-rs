@@ -33,4 +33,6 @@ cargo test --locked
 
 ## GitHub Actions
 
-`Desktop CI` 在推送到 `main`、打开或更新 PR、推送 `v*` 标签时运行，也可手动触发。macOS ARM64 和 Windows x64 分别执行格式检查、Clippy、测试和打包。成功后可在该次运行的 **Artifacts** 下载对应 ZIP。普通构建使用 debug，版本标签使用 release；工作流不会自动发布 GitHub Release，也不需要配置额外密钥。
+`Desktop CI` 在推送到 `main`、打开或更新 PR、推送 `v*` 标签时运行，也可手动触发。macOS ARM64、Windows x64 / ARM64、Linux x64 / ARM64 分别执行格式检查、Clippy、测试和打包。成功后可在该次运行的 **Artifacts** 下载对应的 ZIP 或 tar.gz。普通构建使用 debug；推送与 Cargo 版本一致的新 `v*` 标签后，五个原生 release 构建及测试必须全部成功，工作流才会发布正式 GitHub Release，并附上五个压缩包及 SHA-256 校验文件。
+
+Linux 包基于 Ubuntu 24.04，需要 X11 或 Wayland 桌面、Vulkan 驱动及系统字体、xkbcommon、OpenSSL 等动态库。Linux 版本关闭窗口即退出，不创建托盘图标，登录凭据只保存在本次进程内。macOS 仅提供 Apple 芯片版本。
