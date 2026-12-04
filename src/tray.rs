@@ -1,0 +1,47 @@
+use tray_icon::{
+    Icon, TrayIcon, TrayIconBuilder,
+    menu::{Menu, MenuEvent, MenuItem},
+};
+pub struct Tray {
+    icon: TrayIcon,
+    service: MenuItem,
+}
+impl Tray {
+    pub fn new() -> Option<Self> {
+        let show = MenuItem::with_id("show", "打开主窗口", true, None);
+        let service = MenuItem::with_id("toggle", "启动服务", true, None);
+        let quit = MenuItem::with_id("quit", "退出代理", true, None);
+        let menu = Menu::with_items(&[&show, &service, &quit]).ok()?;
+        let mut rgba = Vec::new();
+        for y in 0..18 {
+            for x in 0..18 {
+                let ink = (3..15).contains(&x) && ((3..6).contains(&y) || (12..15).contains(&y))
+                    || (3..6).contains(&x) && (5..13).contains(&y);
+                rgba.extend_from_slice(&[80, 112, 150, if ink { 255 } else { 0 }]);
+            }
+        }
+        let icon = TrayIconBuilder::new()
+            .with_tooltip("Copilot 本地代理")
+            .with_icon(Icon::from_rgba(rgba, 18, 18).ok()?)
+            .with_icon_as_template(true)
+            .with_menu(Box::new(menu))
+            .build()
+            .ok()?;
+        Some(Self { icon, service })
+    }
+    pub fn state(&self, running: bool, port: u64) {
+        self.service.set_text(if running {
+            "停止服务"
+        } else {
+            "启动服务"
+        });
+        let _ = self.icon.set_tooltip(Some(if running {
+            format!("运行中 · 127.0.0.1:{port}")
+        } else {
+            "服务未运行".into()
+        }));
+    }
+    pub fn event(&self) -> Option<String> {
+        MenuEvent::receiver().try_recv().ok().map(|e| e.id.0)
+    }
+}

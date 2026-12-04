@@ -1,1 +1,30 @@
-# copilot-proxy-rs
+# Copilot 本地代理 · GPUI
+
+桌面界面和代理后台都用 Rust 实现，运行在同一个进程内。GPUI 管理窗口与菜单栏，Tokio / Axum 处理本机 HTTP，reqwest 连接上游，rusqlite 保存统计和日志。构建、测试和运行均不需要 Node.js、npm、Electron 或 WebView。
+
+## 启动与打包
+
+macOS 安装 Rust（本机验证为 1.100）和 Command Line Tools，然后运行 `cargo run --locked`。首次使用点「连接 GitHub」，在浏览器中输入设备码授权。复制 Base URL 与本地 API Key 到客户端。
+
+运行 `./scripts/package-macos.sh` 生成 `target/release/Copilot Proxy.app`；`PROFILE=debug ./scripts/package-macos.sh` 生成调试包。包内只有一个应用可执行文件，本机使用 ad-hoc 签名；未做 Developer ID 签名和公证。
+
+## 接口与数据
+
+- 仅监听 IPv4 回环，默认 `127.0.0.1:4141`。启停、修改和保存端口可在窗口操作；端口占用或保存失败时保留旧监听。`COPILOT_PROXY_PORT` 临时覆盖启动端口。
+- 本地 Bearer 认证：`GET /v1/models`、`GET /codex/models`、`POST /v1/chat/completions`、`POST /v1/responses`。原生协议支持流式透传；Chat-only 模型可转换为 Responses JSON / SSE，包含文本、工具参数增量及命名空间还原。实际模型权限取决于登录账号。
+- 默认沿用上一个 GPUI 版本的凭据库、端口配置、SQLite 用量及请求日志，无须手动导入。不会读取旧 Electron 应用的数据。系统凭据库不可用时仅在内存中保存本次凭据。
+- 可用 `COPILOT_PROXY_DATA_DIR` 指定独立数据目录，`COPILOT_PROXY_EPHEMERAL=1` 禁用凭据库，便于隔离测试。macOS 关闭主窗口后，菜单栏中的代理保持运行。
+
+## 验证
+
+```sh
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+```
+
+测试使用临时 SQLite 数据库和本机模拟上游，不需要真实账号。覆盖凭据刷新、接口鉴权、端口切换回退、Chat / Responses 流式传输和工具调用转换等行为。Windows 仍待实机验证；开机自启和自动下载更新不在本版范围内。
+
+## GitHub Actions
+
+`Desktop CI` 在推送到 `main`、打开或更新 PR、推送 `v*` 标签时运行，也可手动触发。macOS ARM64 和 Windows x64 分别执行格式检查、Clippy、测试和打包。成功后可在该次运行的 **Artifacts** 下载对应 ZIP。普通构建使用 debug，版本标签使用 release；工作流不会自动发布 GitHub Release，也不需要配置额外密钥。
