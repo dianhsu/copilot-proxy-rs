@@ -15,4 +15,4 @@ hdiutil attach -readonly -nobrowse -mountpoint "$tmp/mount" "$dmg"
 trap 'hdiutil detach "$tmp/mount"; rm -rf "$tmp"' EXIT
 codesign --verify --deep --strict "$tmp/mount/Copilot Proxy.app"
 test "$(readlink "$tmp/mount/Applications")" = /Applications
-lipo -verify_arch arm64 "$tmp/mount/Copilot Proxy.app/Contents/MacOS/CopilotProxy"
+lipo "$tmp/mount/Copilot Proxy.app/Contents/MacOS/CopilotProxy" -verify_arch arm64
