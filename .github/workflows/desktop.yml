@@ -121,8 +121,14 @@ jobs:
         run: |
           set -euo pipefail
           files=(copilot-proxy-{linux-x64,linux-arm64}.deb copilot-proxy-{windows-x64,windows-arm64}.msi copilot-proxy-macos-arm64.dmg)
+          assets=()
           for f in "${files[@]}"; do
             test -s "$f"
+            name="copilot-proxy-${GITHUB_REF_NAME}-${f#copilot-proxy-}"
+            mv -- "$f" "$name"
+            assets+=("$name")
           done
-          sha256sum "${files[@]}" > SHA256SUMS.txt
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --latest --title "Copilot Proxy $GITHUB_REF_NAME" --notes '原生桌面代理，支持 Windows x64 / ARM64、Linux x64 / ARM64 和 macOS Apple 芯片。Windows 双击 MSI 安装；Linux 用 sudo apt install ./下载的文件.deb 安装；macOS 打开 DMG，将应用拖入 Applications。Linux 构建基于 Ubuntu 24.04，需图形桌面和 Vulkan 驱动。macOS 应用为 ad-hoc 签名，未经 Apple 公证。可用 SHA256SUMS.txt 校验下载。' "${files[@]}" SHA256SUMS.txt
+          sums="SHA256SUMS-${GITHUB_REF_NAME}.txt"
+          sha256sum "${assets[@]}" > "$sums"
+          sha256sum --check "$sums"
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --latest --title "Copilot Proxy $GITHUB_REF_NAME" --notes '原生桌面代理，支持 Windows x64 / ARM64、Linux x64 / ARM64 和 macOS Apple 芯片。Windows 双击 MSI 安装；Linux 用 sudo apt install ./下载的文件.deb 安装；macOS 打开 DMG，将应用拖入 Applications。Linux 构建基于 Ubuntu 24.04，需图形桌面和 Vulkan 驱动。macOS 应用为 ad-hoc 签名，未经 Apple 公证。可用随附的 SHA-256 清单校验下载。' "${assets[@]}" "$sums"

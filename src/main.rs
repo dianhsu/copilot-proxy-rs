@@ -5,6 +5,8 @@ mod service;
 mod settings;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod tray;
+#[cfg(windows)]
+mod tray_window;
 mod usage_chart;
 use gpui::{prelude::*, *};
 use serde_json::{Value, json};
@@ -60,6 +62,10 @@ impl Panel {
                 cx.hide();
                 false
             });
+        }
+        #[cfg(windows)]
+        if tray.is_some() {
+            w.on_window_should_close(cx, |w, _| !tray_window::hide(w));
         }
         let focus = cx.focus_handle();
         focus.focus(w);
@@ -182,6 +188,8 @@ impl Panel {
             match action.as_str() {
                 "toggle" => self.action("toggle", _w, cx),
                 "show" => {
+                    #[cfg(windows)]
+                    tray_window::restore(_w);
                     cx.activate(true);
                     _w.activate_window()
                 }

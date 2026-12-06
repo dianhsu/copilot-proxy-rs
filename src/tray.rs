@@ -31,6 +31,7 @@ impl Tray {
             .with_tooltip("Copilot 本地代理")
             .with_icon(tray_icon)
             .with_icon_as_template(true)
+            .with_menu_on_left_click(!cfg!(windows))
             .with_menu(Box::new(menu))
             .build()
             .ok()?;
@@ -49,6 +50,16 @@ impl Tray {
         }));
     }
     pub fn event(&self) -> Option<String> {
-        MenuEvent::receiver().try_recv().ok().map(|e| e.id.0)
+        if let Ok(e) = MenuEvent::receiver().try_recv() {
+            return Some(e.id.0);
+        }
+        #[cfg(windows)]
+        while let Ok(e) = tray_icon::TrayIconEvent::receiver().try_recv() {
+            if matches!(e, tray_icon::TrayIconEvent::Click { ref id, button: tray_icon::MouseButton::Left, button_state: tray_icon::MouseButtonState::Up, .. } if id == self.icon.id())
+            {
+                return Some("show".into());
+            }
+        }
+        None
     }
 }

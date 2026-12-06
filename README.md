@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | macOS Apple 芯片 | 打开 `.dmg`，将 Copilot Proxy 拖入 Applications | 退出后将应用移至废纸篓 |
 | Windows x64 / ARM64 | 双击相应 `.msi`，安装后从开始菜单启动 | 系统设置 → 应用 → 已安装的应用 |
-| Linux x64 / ARM64 | 在下载目录执行 `sudo apt install ./copilot-proxy-linux-x64.deb`（ARM64 换成 `arm64`），从应用菜单启动 | `sudo apt remove copilot-proxy-rs` |
+| Linux x64 / ARM64 | 在下载目录执行 `sudo apt install ./copilot-proxy-v<版本号>-linux-x64.deb`（替换为实际下载的文件名），从应用菜单启动 | `sudo apt remove copilot-proxy-rs` |
 
 Linux 包以 Ubuntu 24.04 为构建基线；较旧发行版可能无法满足运行库版本。Windows 安装包未做 Authenticode 签名；macOS 应用使用 ad-hoc 签名，未公证。安装包不负责删除用户保存的配置、凭据或历史数据。
 
@@ -21,6 +21,8 @@ macOS 安装 Rust（本机验证为 1.100）和 Command Line Tools，然后运�
 运行 `./scripts/package-macos.sh` 生成 `target/release/Copilot Proxy.app`；`PROFILE=debug ./scripts/package-macos.sh` 生成调试包。包内只有一个应用可执行文件，本机使用 ad-hoc 签名；未做 Developer ID 签名和公证。
 
 原生打包入口：macOS `./scripts/package-dmg.sh`；Ubuntu `./scripts/package-deb.sh`（需要 `dpkg-dev` 和 `desktop-file-utils`）；Windows `./scripts/package-msi.ps1 -Arch x64` 或 `arm64`（在对应架构构建机运行，需要 .NET SDK）。产物保存在 `dist/`。
+
+Windows 点击关闭按钮（×）会收起到系统托盘，点击最小化按钮（－）则最小化到任务栏；两者都不会停止代理。单击托盘图标可恢复窗口，右键选择「退出代理」才会退出。如果托盘图标创建失败，关闭按钮仍按正常方式退出，避免留下无法恢复的隐藏窗口。
 
 ## 设置
 
@@ -49,6 +51,6 @@ cargo test --locked
 
 ## GitHub Actions
 
-`Desktop CI` 在推送到 `main`、打开或更新 PR、推送 `v*` 标签时运行，也可手动触发。macOS ARM64、Windows x64 / ARM64、Linux x64 / ARM64 分别执行格式检查、Clippy、测试和打包。成功后可在该次运行的 **Artifacts** 下载对应的 DMG、MSI 或 DEB。普通构建使用 debug；推送与 Cargo 版本一致的新 `v*` 标签后，五个原生 release 构建及测试必须全部成功，工作流才会发布正式 GitHub Release，并附上五个原生安装包及 SHA-256 校验文件。
+`Desktop CI` 在推送到 `main`、打开或更新 PR、推送 `v*` 标签时运行，也可手动触发。macOS ARM64、Windows x64 / ARM64、Linux x64 / ARM64 分别执行格式检查、Clippy、测试和打包。成功后可在该次运行的 **Artifacts** 下载对应的 DMG、MSI 或 DEB。普通构建使用 debug；推送与 Cargo 版本一致的新 `v*` 标签后，五个原生 release 构建及测试必须全部成功，工作流才会发布正式 GitHub Release，并附上五个原生安装包及 SHA-256 校验文件。新发布的附件名包含标签版本：`copilot-proxy-v<版本号>-<平台>-<架构>.<扩展名>` 和 `SHA256SUMS-v<版本号>.txt`；历史版本保留原文件名。
 
 Linux 包基于 Ubuntu 24.04，需要 X11 或 Wayland 桌面、Vulkan 驱动及系统字体、xkbcommon、OpenSSL 等动态库。Linux 版本关闭窗口即退出，不创建托盘图标，登录凭据只保存在本次进程内。macOS 仅提供 Apple 芯片版本。
