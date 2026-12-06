@@ -80,6 +80,10 @@ jobs:
             if ($p.ExitCode -notin 0,3010) { throw "msiexec $action failed: $($p.ExitCode)" }
             $installed = Test-Path "$env:ProgramFiles/Copilot Proxy/copilot-proxy-rs.exe"
             if ($installed -ne ($action -eq '/i')) { throw 'Unexpected installation state' }
+            if ($action -eq '/i') {
+              python scripts/check-windows-exe.py "$env:ProgramFiles/Copilot Proxy/copilot-proxy-rs.exe"
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            }
           }
       - name: Build and test Debian package
         if: runner.os == 'Linux'

@@ -1,6 +1,6 @@
 [package]
 name = "copilot-proxy-rs"
-version = "0.1.4"
+version = "0.1.5"
 edition = "2024"
 
 [dependencies]
@@ -34,3 +34,6 @@ tray-icon = { version = "0.25", default-features = false }
 
 [patch.crates-io]
 xattr = { path = "crates/xattr-compat" }
+
+[build-dependencies]
+embed-resource = "3"

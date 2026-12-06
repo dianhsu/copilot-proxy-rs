@@ -1,3 +1,4 @@
+#![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 #![recursion_limit = "256"]
 mod engine;
 mod service;
