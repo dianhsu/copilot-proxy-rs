@@ -7,11 +7,13 @@ mod settings;
 mod tray;
 #[cfg(windows)]
 mod tray_window;
+mod ui_icons;
 mod usage_chart;
 use gpui::{prelude::*, *};
 use serde_json::{Value, json};
 use service::Service;
 use std::time::Duration;
+use ui_icons::{Hint, Icon};
 const BG: u32 = 0xf2f5f8;
 const INK: u32 = 0x203144;
 const ACCENT: u32 = 0x12675f;
@@ -37,6 +39,7 @@ struct Panel {
     period: usize,
     page: usize,
     model: String,
+    models_expanded: bool,
     editing: Option<&'static str>,
     draft: String,
     focus: FocusHandle,
@@ -49,6 +52,31 @@ const PERIODS: [(&str, &str); 4] = [
     ("month", "月"),
     ("total", "总计"),
 ];
+const LOG_MODES: [(&str, &str); 2] = [("all", "全部请求"), ("errors", "仅错误")];
+const SWITCH: [(&str, &str); 2] = [("on", "开"), ("off", "关")];
+const INLINE_MODEL_LIMIT: usize = 3;
+
+#[derive(Clone, Copy)]
+enum Choice {
+    StartProxy,
+    DefaultPeriod,
+    DefaultLogs,
+    Period,
+    Logs,
+    Model,
+}
+impl Choice {
+    fn id(self) -> &'static str {
+        match self {
+            Self::StartProxy => "start_proxy",
+            Self::DefaultPeriod => "usage_period",
+            Self::DefaultLogs => "errors_only",
+            Self::Period => "period",
+            Self::Logs => "filter",
+            Self::Model => "model",
+        }
+    }
+}
 impl Panel {
     fn new(w: &mut Window, cx: &mut Context<Self>) -> Self {
         let (svc, message) = match Service::start() {
@@ -103,6 +131,7 @@ impl Panel {
             period: 0,
             page: 0,
             model: String::new(),
+            models_expanded: false,
             editing: None,
             draft: String::new(),
             focus,
@@ -223,23 +252,32 @@ impl Panel {
     }
     fn action(&mut self, id: &str, w: &mut Window, cx: &mut Context<Self>) {
         match id {
-            id if NAV.iter().any(|(key,_)| *key==id) => { self.tab=NAV.iter().position(|(key,_)|*key==id).unwrap();self.editing=None;self.load() }
+            id if NAV.iter().any(|(key, _)| *key == id) => {
+                self.tab = NAV.iter().position(|(key, _)| *key == id).unwrap();
+                self.editing = None;
+                self.models_expanded = false;
+                self.load()
+            }
             "toggle" => self.send(json!({"op":if self.running(){"stop"}else{"start"}})),
             "check_update" if !self.checking_update && self.svc.is_some() => {
-                self.checking_update=true;
-                self.update_tag=None;
-                self.installer_path=None;
-                self.update_message="正在检查更新…".into();
+                self.checking_update = true;
+                self.update_tag = None;
+                self.installer_path = None;
+                self.update_message = "正在检查更新…".into();
                 self.send(json!({"op":"check_update"}));
             }
             "download_update" if !self.checking_update && self.svc.is_some() => {
                 if let Some(tag) = self.update_tag.take() {
-                    self.checking_update=true;
-                    self.update_message="正在下载安装包并校验…".into();
+                    self.checking_update = true;
+                    self.update_message = "正在下载安装包并校验…".into();
                     self.send(json!({"op":"download_update","tag":tag}));
                 }
             }
-            "install_update" => {if let Some(path)=&self.installer_path { cx.open_with_system(path.as_ref()); }}
+            "install_update" => {
+                if let Some(path) = &self.installer_path {
+                    cx.open_with_system(path.as_ref());
+                }
+            }
             "copy" => self.send(json!({"op":"copy"})),
             "url" => {
                 cx.write_to_clipboard(ClipboardItem::new_string(self.url()));
@@ -254,32 +292,18 @@ impl Panel {
                 cx.write_to_clipboard(ClipboardItem::new_string(text(&self.state, "code")));
                 cx.open_url("https://github.com/login/device")
             }
-            "port"|"timeout_seconds"=>{self.draft.clear();self.editing=Some(if id=="port"{"port"}else{"timeout_seconds"});self.focus.focus(w)}
-            "apply"=>self.save_number(), "cancel"=>self.editing=None,
-            "start_proxy"|"errors_only"=>self.send(json!({"op":"setting","field":id,"value":!self.state["settings"][id].as_bool().unwrap_or(true)})),
-            "usage_period"=>{let i=PERIODS.iter().position(|(key,_)|self.state["settings"][id]==*key).unwrap_or(0);self.send(json!({"op":"setting","field":id,"value":PERIODS[(i+1)%PERIODS.len()].0}));}
+            "port" | "timeout_seconds" => {
+                self.draft.clear();
+                self.editing = Some(if id == "port" {
+                    "port"
+                } else {
+                    "timeout_seconds"
+                });
+                self.focus.focus(w)
+            }
+            "apply" => self.save_number(),
+            "cancel" => self.editing = None,
             "refresh" => self.load(),
-            "filter" => {
-                self.errors = !self.errors;
-                self.cursors = vec![0];
-                self.load()
-            }
-            "period" => {
-                self.period = (self.period + 1) % PERIODS.len();
-                self.page = 0;
-                self.load()
-            }
-            "model" => {
-                if let Some(ms) = self.usage["models"].as_array() {
-                    let next = ms
-                        .iter()
-                        .position(|v| v.as_str() == Some(&self.model))
-                        .map_or(0, |i| i + 1);
-                    self.model = ms.get(next).and_then(Value::as_str).unwrap_or("").into();
-                    self.page = 0;
-                    self.load()
-                }
-            }
             "next" => {
                 if self.tab == 1 && self.usage["more"] == true {
                     self.page += 1
@@ -309,21 +333,150 @@ impl Panel {
     fn button(
         &self,
         id: &'static str,
-        label: impl Into<SharedString>,
+        icon: Icon,
+        hint: impl Into<SharedString>,
         cx: &Context<Self>,
     ) -> impl IntoElement {
+        let hint = hint.into();
         div()
             .id(id)
-            .px_3()
-            .py_2()
+            .size(px(32.))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
             .rounded_md()
-            .bg(rgb(0xe4eeed))
             .text_color(rgb(ACCENT))
-            .text_sm()
             .cursor_pointer()
-            .hover(|s| s.bg(rgb(0xcce1df)))
-            .child(label.into())
+            .hover(|s| s.bg(rgb(0xe4eeed)))
+            .child(
+                svg()
+                    .path(icon.path())
+                    .size(px(18.))
+                    .text_color(rgb(ACCENT)),
+            )
+            .tooltip(move |_, cx| cx.new(|_| Hint(hint.clone())).into())
             .on_click(cx.listener(move |s, _, w, cx| s.action(id, w, cx)))
+    }
+    fn select(&mut self, group: Choice, value: &str) {
+        match group {
+            Choice::StartProxy | Choice::DefaultPeriod | Choice::DefaultLogs => {
+                let value = match group {
+                    Choice::StartProxy => json!(value == "on"),
+                    Choice::DefaultLogs => json!(value == "errors"),
+                    _ => json!(value),
+                };
+                self.send(json!({"op":"setting", "field":group.id(), "value":value}));
+                return;
+            }
+            Choice::Period => {
+                let Some(index) = PERIODS.iter().position(|(id, _)| *id == value) else {
+                    return;
+                };
+                self.period = index;
+                self.page = 0;
+            }
+            Choice::Logs => {
+                self.errors = value == "errors";
+                self.cursors = vec![0];
+            }
+            Choice::Model => {
+                self.model = value.to_owned();
+                self.page = 0;
+            }
+        }
+        self.load();
+    }
+    fn choices(
+        &self,
+        group: Choice,
+        title: &'static str,
+        options: &[(&str, &str)],
+        current: &str,
+        cx: &Context<Self>,
+    ) -> Div {
+        let mut choices = row()
+            .items_center()
+            .gap_1()
+            .child(div().mr_1().text_sm().child(title));
+        for (i, &(value, label)) in options.iter().enumerate() {
+            let selected = current == value;
+            let value = value.to_owned();
+            choices = choices.child(
+                div()
+                    .id((group.id(), i))
+                    .px_2()
+                    .py_1()
+                    .rounded_md()
+                    .text_sm()
+                    .when(selected, |d| d.bg(rgb(ACCENT)).text_color(rgb(0xffffff)))
+                    .when(!selected, |d| {
+                        d.cursor_pointer().hover(|d| d.bg(rgb(0xe4eeed)))
+                    })
+                    .child(label.to_owned())
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        if !selected {
+                            s.select(group, &value);
+                        }
+                        if matches!(group, Choice::Model) {
+                            s.models_expanded = false;
+                        }
+                        cx.notify();
+                    })),
+            );
+        }
+        choices
+    }
+    fn model_choices(&self, cx: &Context<Self>) -> Div {
+        let models = self.usage["models"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter(|m| !m.is_empty());
+        let options: Vec<_> = std::iter::once(("", "全部"))
+            .chain(models.map(|m| (m, m)))
+            .collect();
+        if options.len() <= INLINE_MODEL_LIMIT + 1 {
+            return self.choices(Choice::Model, "模型", &options, &self.model, cx);
+        }
+        let name = if self.model.is_empty() {
+            "全部"
+        } else {
+            &self.model
+        };
+        div()
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap_1()
+            .child(
+                div()
+                    .id("model-list-toggle")
+                    .px_2()
+                    .py_1()
+                    .rounded_md()
+                    .bg(rgb(BG))
+                    .text_sm()
+                    .cursor_pointer()
+                    .child(format!(
+                        "模型：{name} {}",
+                        if self.models_expanded { "▴" } else { "▾" }
+                    ))
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        s.models_expanded = !s.models_expanded;
+                        cx.notify();
+                    })),
+            )
+            .when(self.models_expanded, |d| {
+                d.child(
+                    div()
+                        .id("model-list")
+                        .max_h(px(144.))
+                        .overflow_y_scroll()
+                        .child(self.choices(Choice::Model, "选择模型", &options, &self.model, cx)),
+                )
+            })
     }
     fn sidebar(&self, cx: &Context<Self>) -> Div {
         div()
@@ -385,6 +538,11 @@ impl Panel {
                             .child(self.button(
                                 "toggle",
                                 if self.running() {
+                                    Icon::Stop
+                                } else {
+                                    Icon::Play
+                                },
+                                if self.running() {
                                     "停止服务"
                                 } else {
                                     "启动服务"
@@ -392,9 +550,9 @@ impl Panel {
                                 cx,
                             ))
                             .when(self.running(), |r| {
-                                r.child(self.button("url", "复制 Base URL", cx))
+                                r.child(self.button("url", Icon::Link, "复制 Base URL", cx))
                             })
-                            .child(self.button("copy", "复制 API Key", cx)),
+                            .child(self.button("copy", Icon::Key, "复制 API Key", cx)),
                     ),
             )
             .child(
@@ -425,6 +583,13 @@ impl Panel {
                             .child(self.button(
                                 "account",
                                 if connected {
+                                    Icon::LogOut
+                                } else if self.state["busy"] == true {
+                                    Icon::Clock
+                                } else {
+                                    Icon::LogIn
+                                },
+                                if connected {
                                     "退出登录"
                                 } else if self.state["busy"] == true {
                                     "等待授权…"
@@ -434,9 +599,10 @@ impl Panel {
                                 cx,
                             ))
                             .when(!code.is_empty(), |r| {
-                                r.child(self.button(
+                                r.child(code.clone()).child(self.button(
                                     "device",
-                                    format!("复制设备码并打开 GitHub：{code}"),
+                                    Icon::Copy,
+                                    "复制设备码并打开 GitHub",
                                     cx,
                                 ))
                             }),
@@ -451,26 +617,18 @@ impl Panel {
                 .as_u64()
                 .map(|n| n.to_string())
                 .unwrap_or_else(|| "—".into());
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
+            row()
+                .items_center()
                 .child(div().child(format!("{title}：{val}{unit}")))
-                .child(if self.editing == Some(field) {
-                    row()
-                        .items_center()
-                        .child(format!("新值：{}▏", self.draft))
-                        .child(self.button("apply", "保存", cx))
-                        .child(self.button("cancel", "取消", cx))
-                } else {
-                    row().child(self.button(field, "修改", cx))
+                .when(self.editing == Some(field), |r| {
+                    r.child(format!("新值：{}▏", self.draft))
+                        .child(self.button("apply", Icon::Check, "保存", cx))
+                        .child(self.button("cancel", Icon::Close, "取消", cx))
+                })
+                .when(self.editing != Some(field), |r| {
+                    r.child(self.button(field, Icon::Edit, format!("修改{title}"), cx))
                 })
         };
-        let period = PERIODS
-            .iter()
-            .find(|(k, _)| cfg["usage_period"] == *k)
-            .map(|p| p.1)
-            .unwrap_or("日");
         div()
             .flex()
             .flex_col()
@@ -483,13 +641,23 @@ impl Panel {
                         row()
                             .items_center()
                             .when(!self.checking_update && self.svc.is_some(), |r| {
-                                r.child(self.button("check_update", "检查更新", cx))
+                                r.child(self.button("check_update", Icon::Refresh, "检查更新", cx))
                             })
                             .when(self.update_tag.is_some(), |r| {
-                                r.child(self.button("download_update", "立即更新", cx))
+                                r.child(self.button(
+                                    "download_update",
+                                    Icon::Download,
+                                    "立即更新",
+                                    cx,
+                                ))
                             })
                             .when(self.installer_path.is_some(), |r| {
-                                r.child(self.button("install_update", "重新打开安装包", cx))
+                                r.child(self.button(
+                                    "install_update",
+                                    Icon::Package,
+                                    "重新打开安装包",
+                                    cx,
+                                ))
                             }),
                     )
                     .when(!self.update_message.is_empty(), |r| {
@@ -507,36 +675,39 @@ impl Panel {
                         )))
                     })
                     .child(numeric("timeout_seconds", "上游请求超时", " 秒"))
-                    .child(self.button(
-                        "start_proxy",
-                        format!(
-                            "打开应用时启动代理：{}",
-                            if cfg["start_proxy"] == true {
-                                "开"
-                            } else {
-                                "关"
-                            }
-                        ),
+                    .child(self.choices(
+                        Choice::StartProxy,
+                        "打开应用时启动代理",
+                        &SWITCH,
+                        if cfg["start_proxy"].as_bool().unwrap_or(true) {
+                            "on"
+                        } else {
+                            "off"
+                        },
                         cx,
                     )),
             )
             .child(
-                card().child(heading("默认显示方式")).child(
-                    row()
-                        .child(self.button("usage_period", format!("用量统计周期：{period}"), cx))
-                        .child(self.button(
-                            "errors_only",
-                            format!(
-                                "请求日志：{}",
-                                if cfg["errors_only"] == true {
-                                    "仅错误"
-                                } else {
-                                    "全部请求"
-                                }
-                            ),
-                            cx,
-                        )),
-                ),
+                card()
+                    .child(heading("默认显示方式"))
+                    .child(self.choices(
+                        Choice::DefaultPeriod,
+                        "用量统计周期",
+                        &PERIODS,
+                        cfg["usage_period"].as_str().unwrap_or("day"),
+                        cx,
+                    ))
+                    .child(self.choices(
+                        Choice::DefaultLogs,
+                        "请求日志",
+                        &LOG_MODES,
+                        if cfg["errors_only"].as_bool().unwrap_or(true) {
+                            "errors"
+                        } else {
+                            "all"
+                        },
+                        cx,
+                    )),
             )
             .child(
                 card()
@@ -563,37 +734,36 @@ impl Panel {
         let stats = self.tab == 1;
         let data = if stats { &self.usage } else { &self.logs };
         let mut view = card();
-        let controls = if stats {
-            row()
-                .child(self.button("period", format!("周期：{}", PERIODS[self.period].1), cx))
-                .child(self.button(
-                    "model",
-                    format!(
-                        "模型：{}",
-                        if self.model.is_empty() {
-                            "全部"
-                        } else {
-                            &self.model
-                        }
-                    ),
-                    cx,
-                ))
+        let filters = if stats {
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(self.choices(Choice::Period, "周期", &PERIODS, PERIODS[self.period].0, cx))
+                .child(self.model_choices(cx))
         } else {
-            row().child(self.button(
-                "filter",
-                if self.errors {
-                    "仅错误"
-                } else {
-                    "全部请求"
-                },
+            self.choices(
+                Choice::Logs,
+                "显示",
+                &LOG_MODES,
+                if self.errors { "errors" } else { "all" },
                 cx,
-            ))
+            )
         };
-        view = view.child(
-            controls
-                .child(self.button("refresh", "刷新", cx))
-                .child(self.button("prev", "上一页", cx))
-                .child(self.button("next", "下一页", cx)),
+        view = view.child(filters).child(
+            row()
+                .child(self.button("refresh", Icon::Refresh, "刷新", cx))
+                .when(
+                    if stats {
+                        self.page > 0
+                    } else {
+                        self.cursors.len() > 1
+                    },
+                    |r| r.child(self.button("prev", Icon::Prev, "上一页", cx)),
+                )
+                .when(data["more"] == true, |r| {
+                    r.child(self.button("next", Icon::Next, "下一页", cx))
+                }),
         );
         let trend = stats && PERIODS[self.period].0 != "total";
         if trend {
@@ -773,7 +943,7 @@ impl Render for Panel {
     }
 }
 fn main() {
-    Application::new().run(|cx| {
+    Application::new().with_assets(ui_icons::Icons).run(|cx| {
         cx.on_window_closed(|cx| cx.quit()).detach();
         let bounds = Bounds::centered(None, size(px(820.), px(690.)), cx);
         cx.open_window(
