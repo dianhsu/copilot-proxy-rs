@@ -13,7 +13,28 @@ impl Tray {
         let quit = MenuItem::with_id("quit", "退出代理", true, None);
         let menu = Menu::with_items(&[&show, &service, &quit]).ok()?;
         #[cfg(target_os = "windows")]
-        let tray_icon = Icon::from_resource(1, Some((16, 16))).ok()?;
+        let tray_icon = {
+            use windows_sys::Win32::UI::{
+                HiDpi::{GetDpiForSystem, GetDpiForWindow, GetSystemMetricsForDpi},
+                WindowsAndMessaging::{FindWindowW, SM_CXSMICON, SM_CYSMICON},
+            };
+            // Select a matching ICO frame instead of letting the shell enlarge a 16px icon.
+            let (width, height) = unsafe {
+                let taskbar = FindWindowW(windows_sys::w!("Shell_TrayWnd"), std::ptr::null());
+                let dpi = GetDpiForWindow(taskbar);
+                let dpi = if dpi == 0 { GetDpiForSystem() } else { dpi };
+                (
+                    GetSystemMetricsForDpi(SM_CXSMICON, dpi),
+                    GetSystemMetricsForDpi(SM_CYSMICON, dpi),
+                )
+            };
+            let size = if width > 0 && height > 0 {
+                (width as u32, height as u32)
+            } else {
+                (16, 16)
+            };
+            Icon::from_resource(1, Some(size)).ok()?
+        };
         #[cfg(target_os = "macos")]
         let tray_icon = {
             let mut rgba = Vec::new();

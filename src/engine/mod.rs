@@ -239,13 +239,16 @@ pub async fn run(
                             }
                             .into();
                         }
-                        "check_update" => {
+                        "check_update" | "download_update" => {
                             if update_task.as_ref().is_none_or(JoinHandle::is_finished) {
-                                let client = st.client.clone();
+                                let selected = if c["op"] == "download_update" {
+                                    Some(c["tag"].as_str().context("未选择更新版本")?.to_owned())
+                                } else { None };
+                                let dir = dir.clone();
                                 let tx = events.clone();
                                 update_task = Some(tokio::spawn(async move {
-                                    let (message, url) = update::check(&client).await.unwrap_or_else(|e| (format!("检查失败：{e}"), None));
-                                    let _ = tx.send(json!({"event":"update_result", "message":message, "url":url}));
+                                    let (message, tag, installer) = update::run(selected.as_deref(), &dir).await.unwrap_or_else(|e| (format!("更新失败：{e}"), None, None));
+                                    let _ = tx.send(json!({"event":"update_result", "message":message, "tag":tag, "installer":installer}));
                                 }));
                             }
                         }

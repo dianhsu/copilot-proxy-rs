@@ -27,7 +27,8 @@ struct Panel {
     message: String,
     checking_update: bool,
     update_message: String,
-    release_url: Option<String>,
+    update_tag: Option<String>,
+    installer_path: Option<String>,
     tab: usize,
     logs: Value,
     usage: Value,
@@ -92,7 +93,8 @@ impl Panel {
             message,
             checking_update: false,
             update_message: String::new(),
-            release_url: None,
+            update_tag: None,
+            installer_path: None,
             tab: 0,
             logs: Value::Null,
             usage: Value::Null,
@@ -159,7 +161,11 @@ impl Panel {
                 Some("update_result") => {
                     self.checking_update = false;
                     self.update_message = text(&v, "message");
-                    self.release_url = v["url"].as_str().map(str::to_owned);
+                    self.update_tag = v["tag"].as_str().map(str::to_owned);
+                    self.installer_path = v["installer"].as_str().map(str::to_owned);
+                    if let Some(path) = &self.installer_path {
+                        cx.open_with_system(path.as_ref());
+                    }
                 }
                 Some("key") => {
                     if let Some(k) = v["key"].as_str() {
@@ -174,6 +180,8 @@ impl Panel {
                 Some("exit") => {
                     self.state = Value::Null;
                     self.svc = None;
+                    self.checking_update = false;
+                    self.update_tag = None;
                     self.message = v["message"]
                         .as_str()
                         .unwrap_or("后台已退出，请重启应用。")
@@ -217,13 +225,21 @@ impl Panel {
         match id {
             id if NAV.iter().any(|(key,_)| *key==id) => { self.tab=NAV.iter().position(|(key,_)|*key==id).unwrap();self.editing=None;self.load() }
             "toggle" => self.send(json!({"op":if self.running(){"stop"}else{"start"}})),
-            "check_update" if !self.checking_update => {
+            "check_update" if !self.checking_update && self.svc.is_some() => {
                 self.checking_update=true;
-                self.release_url=None;
-                self.update_message.clear();
+                self.update_tag=None;
+                self.installer_path=None;
+                self.update_message="正在检查更新…".into();
                 self.send(json!({"op":"check_update"}));
             }
-            "open_release" => {if let Some(url)=&self.release_url { cx.open_url(url); }}
+            "download_update" if !self.checking_update && self.svc.is_some() => {
+                if let Some(tag) = self.update_tag.take() {
+                    self.checking_update=true;
+                    self.update_message="正在下载安装包并校验…".into();
+                    self.send(json!({"op":"download_update","tag":tag}));
+                }
+            }
+            "install_update" => {if let Some(path)=&self.installer_path { cx.open_with_system(path.as_ref()); }}
             "copy" => self.send(json!({"op":"copy"})),
             "url" => {
                 cx.write_to_clipboard(ClipboardItem::new_string(self.url()));
@@ -466,12 +482,14 @@ impl Panel {
                     .child(
                         row()
                             .items_center()
-                            .when(self.checking_update, |r| r.child("正在检查更新…"))
-                            .when(!self.checking_update, |r| {
+                            .when(!self.checking_update && self.svc.is_some(), |r| {
                                 r.child(self.button("check_update", "检查更新", cx))
                             })
-                            .when(self.release_url.is_some(), |r| {
-                                r.child(self.button("open_release", "查看新版本并下载", cx))
+                            .when(self.update_tag.is_some(), |r| {
+                                r.child(self.button("download_update", "立即更新", cx))
+                            })
+                            .when(self.installer_path.is_some(), |r| {
+                                r.child(self.button("install_update", "重新打开安装包", cx))
                             }),
                     )
                     .when(!self.update_message.is_empty(), |r| {
