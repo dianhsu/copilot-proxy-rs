@@ -1,6 +1,6 @@
-//! On-demand updates use anonymous requests, separate from the proxy client.
+//! Release metadata uses the current GitHub session; package downloads stay anonymous.
 use anyhow::{Context, Result, bail, ensure};
-use reqwest::Client;
+use reqwest::{Client, RequestBuilder};
 use semver::Version;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -80,16 +80,24 @@ fn package(r: Release, suffix: &str) -> Result<Package> {
         sha256: sha256.to_owned(),
     })
 }
-async fn latest(client: &Client) -> Result<Release> {
-    let r = client
+pub(super) fn release_request(client: &Client, github_token: Option<&str>) -> RequestBuilder {
+    let request = client
         .get(API)
         .header("Accept", "application/vnd.github+json")
-        .timeout(Duration::from_secs(15))
+        .timeout(Duration::from_secs(15));
+    match github_token {
+        Some(token) => request.bearer_auth(token),
+        None => request,
+    }
+}
+async fn latest(request: RequestBuilder) -> Result<Release> {
+    let r = request
         .send()
         .await
         .context("无法连接 GitHub，请检查网络后重试")?;
     match r.status().as_u16() {
         200 => r.json().await.context("无法读取 GitHub 版本信息"),
+        401 => bail!("GitHub 授权无效，请重新连接账号后重试"),
         404 => bail!("未找到正式发布版本"),
         403 | 429 => bail!("GitHub 拒绝或限制了请求，请稍后重试"),
         code => bail!("GitHub 返回 HTTP {code}，请稍后重试"),
@@ -116,15 +124,11 @@ async fn save(mut response: reqwest::Response, pkg: &Package, dir: &Path) -> Res
 }
 // Only return a local installer path after checking the exact version the user selected.
 pub async fn run(
+    request: RequestBuilder,
     selected: Option<&str>,
     dir: &Path,
 ) -> Result<(String, Option<String>, Option<PathBuf>)> {
-    let client = Client::builder()
-        .user_agent("copilot-proxy-updater")
-        .https_only(true)
-        .timeout(Duration::from_secs(300))
-        .build()?;
-    let release = latest(&client).await?;
+    let release = latest(request).await?;
     let (message, newer) = compare(&release, env!("CARGO_PKG_VERSION"))?;
     if !newer {
         return Ok((message, None, None));
@@ -136,6 +140,11 @@ pub async fn run(
         return Ok((message, Some(pkg.tag), None));
     };
     ensure!(tag == pkg.tag, "发布版本已变更，请重新检查更新");
+    let client = Client::builder()
+        .user_agent("copilot-proxy-updater")
+        .https_only(true)
+        .timeout(Duration::from_secs(300))
+        .build()?;
     let response = client
         .get(format!("{DOWNLOAD}/{}/{}", pkg.tag, pkg.name))
         .send()
@@ -162,6 +171,18 @@ mod tests {
         }
     }
 
+    #[test]
+    fn release_auth_is_per_request() {
+        use reqwest::header::AUTHORIZATION;
+        let client = Client::new();
+        let signed_in = release_request(&client, Some("test-session"))
+            .build()
+            .unwrap();
+        assert_eq!(signed_in.url().as_str(), API);
+        assert_eq!(signed_in.headers()[AUTHORIZATION], "Bearer test-session");
+        let signed_out = release_request(&client, None).build().unwrap();
+        assert!(!signed_out.headers().contains_key(AUTHORIZATION));
+    }
     #[test]
     fn offers_only_newer_stable_versions() {
         assert!(compare(&release("v0.1.10"), "0.1.9").unwrap().1);

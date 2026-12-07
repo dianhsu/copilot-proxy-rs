@@ -244,10 +244,14 @@ pub async fn run(
                                 let selected = if c["op"] == "download_update" {
                                     Some(c["tag"].as_str().context("未选择更新版本")?.to_owned())
                                 } else { None };
+                                // The API client does not follow redirects. Read the current account
+                                // for this request only; never hold its lock across network I/O.
+                                let request = update::release_request(&st.client,
+                                    st.account.read().unwrap().as_ref().map(|a| a.github.as_str()));
                                 let dir = dir.clone();
                                 let tx = events.clone();
                                 update_task = Some(tokio::spawn(async move {
-                                    let (message, tag, installer) = update::run(selected.as_deref(), &dir).await.unwrap_or_else(|e| (format!("更新失败：{e}"), None, None));
+                                    let (message, tag, installer) = update::run(request, selected.as_deref(), &dir).await.unwrap_or_else(|e| (format!("更新失败：{e}"), None, None));
                                     let _ = tx.send(json!({"event":"update_result", "message":message, "tag":tag, "installer":installer}));
                                 }));
                             }
