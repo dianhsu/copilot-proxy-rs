@@ -1,6 +1,6 @@
 [package]
 name = "copilot-proxy-rs"
-version = "0.1.11"
+version = "0.1.12"
 edition = "2024"
 
 [dependencies]
@@ -23,6 +23,7 @@ serde_json = "1"
 semver = "1"
 directories = "6"
 tempfile = "3"
+toml_edit = "0.22.27"
 
 keyring = { version = "3.6", features = ["apple-native", "windows-native"] }
 

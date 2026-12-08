@@ -6,6 +6,30 @@ use std::{
     path::PathBuf,
     sync::mpsc::{self, Receiver},
 };
+fn session_entry() -> std::result::Result<keyring::Entry, keyring::Error> {
+    keyring::Entry::new("io.dianhsu.copilot-proxy-gpui", "session")
+}
+/// Read only the proxy key; this mode must not start a service or take its lock.
+pub fn codex_key() -> anyhow::Result<String> {
+    anyhow::ensure!(
+        cfg!(any(windows, target_os = "macos"))
+            && std::env::var_os("COPILOT_PROXY_EPHEMERAL").is_none(),
+        "系统凭据库不可用，无法配置命令认证"
+    );
+    let raw = session_entry()?
+        .get_password()
+        .map_err(|_| anyhow::anyhow!("无法读取代理凭据"))?;
+    #[derive(serde::Deserialize)]
+    struct Local {
+        key: String,
+    }
+    let saved: Local = serde_json::from_str(&raw).map_err(|_| anyhow::anyhow!("代理凭据无效"))?;
+    anyhow::ensure!(
+        !saved.key.is_empty() && saved.key.bytes().all(|b| b.is_ascii_graphic()),
+        "本地代理 Key 无效"
+    );
+    Ok(saved.key)
+}
 pub struct Service {
     worker: Option<std::thread::JoinHandle<()>>,
     input: Option<tokio::sync::mpsc::UnboundedSender<Value>>,
@@ -44,7 +68,7 @@ impl Service {
         let mut vault = if std::env::var_os("COPILOT_PROXY_EPHEMERAL").is_none()
             && cfg!(any(target_os = "macos", target_os = "windows"))
         {
-            keyring::Entry::new("io.dianhsu.copilot-proxy-gpui", "session").ok()
+            session_entry().ok()
         } else {
             None
         };

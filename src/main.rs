@@ -1,5 +1,6 @@
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 #![recursion_limit = "256"]
+mod codex_config;
 mod engine;
 mod service;
 mod settings;
@@ -25,10 +26,20 @@ const NAV: [(&str, &str); 4] = [
     ("logs", "请求日志"),
     ("settings", "设置"),
 ];
+#[derive(Default)]
+struct CodexCard {
+    id: u64,
+    busy: bool,
+    models: Vec<String>,
+    selected: String,
+    message: String,
+    undo: bool,
+}
 struct Panel {
     svc: Option<Service>,
     state: Value,
     message: String,
+    setup: CodexCard,
     checking_update: bool,
     update_message: String,
     update_tag: Option<String>,
@@ -61,6 +72,7 @@ const INLINE_MODEL_LIMIT: usize = 3;
 #[derive(Clone, Copy)]
 enum Choice {
     StartProxy,
+    CodexModel,
     DefaultPeriod,
     DefaultLogs,
     Period,
@@ -73,6 +85,7 @@ impl Choice {
             Self::StartProxy => "start_proxy",
             Self::DefaultPeriod => "usage_period",
             Self::DefaultLogs => "errors_only",
+            Self::CodexModel => "codex_model",
             Self::Period => "period",
             Self::Logs => "filter",
             Self::Model => "model",
@@ -121,6 +134,7 @@ impl Panel {
             svc,
             state: Value::Null,
             message,
+            setup: CodexCard::default(),
             checking_update: false,
             update_message: String::new(),
             update_tag: None,
@@ -212,6 +226,40 @@ impl Panel {
                     self.installer_path = v["installer"].as_str().map(str::to_owned);
                     self.open_update(cx);
                 }
+                Some("codex_setup") if v["id"].as_u64() == Some(self.setup.id) => {
+                    let r = &v["result"];
+                    self.setup.busy = false;
+                    if let Some(undo) = r["undo"].as_bool() {
+                        self.setup.undo = undo;
+                    }
+                    if let Some(ms) = r["models"].as_array() {
+                        self.setup.models = ms
+                            .iter()
+                            .filter_map(|v| v.as_str().map(str::to_owned))
+                            .collect();
+                        self.setup.selected = self
+                            .setup
+                            .models
+                            .iter()
+                            .find(|m| Some(m.as_str()) == r["current"].as_str())
+                            .or(self.setup.models.first())
+                            .cloned()
+                            .unwrap_or_default();
+                        let old = r["provider"]
+                            .as_str()
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or("默认");
+                        self.setup.message = format!(
+                            "{} · 端口 {}。确认后默认提供方由 {} 设为 copilot_proxy；代理退出后将无法连接。",
+                            text(r, "path"),
+                            r["port"],
+                            old
+                        );
+                    } else {
+                        self.setup.models.clear();
+                        self.setup.message = text(r, "message");
+                    }
+                }
                 Some("key") => {
                     if let Some(k) = v["key"].as_str() {
                         cx.write_to_clipboard(ClipboardItem::new_string(k.to_owned()));
@@ -275,6 +323,20 @@ impl Panel {
                 self.load()
             }
             "toggle" => self.send(json!({"op":if self.running(){"stop"}else{"start"}})),
+            "codex_prepare" | "codex_apply" | "codex_restore" if !self.setup.busy => {
+                if id == "codex_prepare" {
+                    self.setup.id += 1;
+                    self.setup.models.clear();
+                }
+                self.setup.busy = true;
+                self.setup.message = if id == "codex_prepare" {
+                    "正在读取模型目录…"
+                } else {
+                    "正在处理配置…"
+                }
+                .into();
+                self.send(json!({"op":id,"id":self.setup.id,"model":self.setup.selected}));
+            }
             "check_update" if !self.checking_update && self.svc.is_some() => {
                 self.checking_update = true;
                 self.update_tag = None;
@@ -372,6 +434,10 @@ impl Panel {
     }
     fn select(&mut self, group: Choice, value: &str) {
         match group {
+            Choice::CodexModel => {
+                self.setup.selected = value.to_owned();
+                return;
+            }
             Choice::StartProxy | Choice::DefaultPeriod | Choice::DefaultLogs => {
                 let value = match group {
                     Choice::StartProxy => json!(value == "on"),
@@ -620,6 +686,83 @@ impl Panel {
                             }),
                     )
                     .when(!notice.is_empty(), |r| r.child(notice)),
+            )
+            .child(
+                card()
+                    .child(heading("Codex 配置"))
+                    .when(!connected || !self.running(), |r| {
+                        r.child("请先启动代理并连接 GitHub")
+                    })
+                    .when(connected && self.running() && !self.setup.busy, |r| {
+                        r.child(
+                            row()
+                                .items_center()
+                                .child("配置本机 Codex")
+                                .child(self.button(
+                                    "codex_prepare",
+                                    Icon::Edit,
+                                    "选择模型并预览配置",
+                                    cx,
+                                )),
+                        )
+                    })
+                    .when(
+                        connected
+                            && self.running()
+                            && !self.setup.models.is_empty()
+                            && !self.setup.busy,
+                        |r| {
+                            let options: Vec<_> = self
+                                .setup
+                                .models
+                                .iter()
+                                .map(|m| (m.as_str(), m.as_str()))
+                                .collect();
+                            r.child(
+                                div()
+                                    .id("codex-models")
+                                    .max_h(px(144.))
+                                    .overflow_y_scroll()
+                                    .child(self.choices(
+                                        Choice::CodexModel,
+                                        "模型",
+                                        &options,
+                                        &self.setup.selected,
+                                        cx,
+                                    )),
+                            )
+                        },
+                    )
+                    .when(!self.setup.message.is_empty(), |r| {
+                        r.child(div().text_sm().child(self.setup.message.clone()))
+                    })
+                    .when(
+                        connected
+                            && self.running()
+                            && !self.setup.models.is_empty()
+                            && !self.setup.busy,
+                        |r| {
+                            r.child(row().items_center().child("确认写入").child(self.button(
+                                "codex_apply",
+                                Icon::Check,
+                                "将所选模型和本地代理写入 Codex 配置",
+                                cx,
+                            )))
+                        },
+                    )
+                    .when(self.setup.undo && !self.setup.busy, |r| {
+                        r.child(
+                            row()
+                                .items_center()
+                                .child("撤销上次配置")
+                                .child(self.button(
+                                    "codex_restore",
+                                    Icon::Prev,
+                                    "恢复写入前的配置",
+                                    cx,
+                                )),
+                        )
+                    }),
             )
     }
     fn settings_page(&self, cx: &Context<Self>) -> Div {
@@ -966,6 +1109,19 @@ impl Render for Panel {
     }
 }
 fn main() {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(codex_config::TOKEN_ARG))
+    {
+        match service::codex_key() {
+            Ok(key) => {
+                println!("{key}");
+                return;
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(1)
+            }
+        }
+    }
     Application::new().with_assets(ui_icons::Icons).run(|cx| {
         cx.on_window_closed(|cx| cx.quit()).detach();
         let bounds = Bounds::centered(None, size(px(820.), px(690.)), cx);

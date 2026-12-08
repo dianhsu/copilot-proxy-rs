@@ -1,6 +1,7 @@
 mod adapter;
 mod auth;
 mod catalog;
+mod codex_setup;
 mod proxy;
 mod store;
 mod stream;
@@ -144,6 +145,7 @@ pub async fn run(
     }
     let path = dir.join("settings.json");
     let (l_tx, mut l_rx) = unbounded_channel();
+    let mut codex_setup = codex_setup::Setup::default();
     let mut update_task: Option<JoinHandle<()>> = None;
     let mut listener = Listener::new();
     let mut stopped;
@@ -238,6 +240,17 @@ pub async fn run(
                                 "设置已保存"
                             }
                             .into();
+                        }
+                        "codex_prepare" | "codex_apply" | "codex_restore" => {
+                            let id=c["id"].as_u64().unwrap_or_default();
+                            let result=match adapter::s(&c["op"]) {
+                                "codex_prepare"=>codex_setup.prepare(id,listener.port,&st,events.clone()).map(|()|None),
+                                "codex_apply"=>codex_setup.apply(id,adapter::s(&c["model"]),listener.port,&st).map(Some),
+                                _=>codex_setup.restore().map(Some),
+                            };
+                            if let Some(message)=result.unwrap_or_else(|e|Some(e.to_string())) {
+                                events.send(json!({"event":"codex_setup","id":id,"result":{"message":message,"undo":codex_setup.can_restore()}}))?;
+                            }
                         }
                         "check_update" | "download_update" => {
                             if update_task.as_ref().is_none_or(JoinHandle::is_finished) {
