@@ -801,7 +801,11 @@ impl Panel {
                         r["duration"],
                         text(r, "model"),
                         text(r, "upstream"),
-                        text(r, "reason"),
+                        if r["reason"] == "client_disconnected" {
+                            "客户端已断开".into()
+                        } else {
+                            text(r, "reason")
+                        },
                         text(r, "id")
                     )
                 };

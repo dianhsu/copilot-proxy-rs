@@ -7,6 +7,8 @@ use std::{
     sync::{Arc, Mutex},
     time::Instant,
 };
+const CLIENT_DISCONNECTED: &str = "client_disconnected";
+
 #[derive(Clone)]
 pub struct Store(Arc<Mutex<Connection>>);
 impl Store {
@@ -18,8 +20,8 @@ impl Store {
     pub fn report(&self, c: &V) -> anyhow::Result<V> {
         let db = self.0.lock().unwrap();
         if c["op"] == "logs" {
-            let mut stmt=db.prepare("SELECT seq,id,started,method,path,model,status,duration,upstream,attempts,reason FROM request_log WHERE (?1=0 OR reason IS NOT NULL) AND (?2=0 OR seq<?2) ORDER BY seq DESC LIMIT 51")?;
-            let mut rows=stmt.query_map(params![c["errors"].as_bool().unwrap_or(true),c["before"].as_i64().unwrap_or(0)],|r|Ok(json!({"seq":r.get::<_,i64>(0)?,"id":r.get::<_,String>(1)?,"started":r.get::<_,i64>(2)?,"method":r.get::<_,String>(3)?,"path":r.get::<_,String>(4)?,"model":r.get::<_,Option<String>>(5)?,"status":r.get::<_,Option<i64>>(6)?,"duration":r.get::<_,i64>(7)?,"upstream":r.get::<_,Option<String>>(8)?,"attempts":r.get::<_,i64>(9)?,"reason":r.get::<_,Option<String>>(10)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+            let mut stmt=db.prepare("SELECT seq,id,started,method,path,model,status,duration,upstream,attempts,reason FROM request_log WHERE (?1=0 OR reason != ?3) AND (?2=0 OR seq<?2) ORDER BY seq DESC LIMIT 51")?;
+            let mut rows=stmt.query_map(params![c["errors"].as_bool().unwrap_or(true),c["before"].as_i64().unwrap_or(0), CLIENT_DISCONNECTED],|r|Ok(json!({"seq":r.get::<_,i64>(0)?,"id":r.get::<_,String>(1)?,"started":r.get::<_,i64>(2)?,"method":r.get::<_,String>(3)?,"path":r.get::<_,String>(4)?,"model":r.get::<_,Option<String>>(5)?,"status":r.get::<_,Option<i64>>(6)?,"duration":r.get::<_,i64>(7)?,"upstream":r.get::<_,Option<String>>(8)?,"attempts":r.get::<_,i64>(9)?,"reason":r.get::<_,Option<String>>(10)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
             let more = rows.len() > 50;
             rows.truncate(50);
             return Ok(json!({"event":"logs","rows":rows,"more":more}));
@@ -69,7 +71,7 @@ impl Trace {
             status: 499,
             upstream: None,
             attempts: 0,
-            reason: Some("client_disconnected".into()),
+            reason: Some(CLIENT_DISCONNECTED.into()),
             counts: [None; 3],
         }
     }
@@ -91,7 +93,7 @@ impl Drop for Trace {
         let dur = self.clock.elapsed().as_millis() as i64;
         let _=db.execute("INSERT INTO request_log(id,started,method,path,model,status,duration,upstream,attempts,reason) VALUES(?,?,?,?,?,?,?,?,?,?)",params![self.id,self.started,self.method,self.path,self.model,self.status,dur,self.upstream,self.attempts,self.reason]);
         if let Some(model) = &self.model {
-            let _=db.execute("INSERT INTO usage VALUES(?,?,1,?,?,?,?,?) ON CONFLICT(hour,model) DO UPDATE SET requests=requests+1,failed=failed+excluded.failed,missing=missing+excluded.missing,input=coalesce(input+excluded.input,input,excluded.input),output=coalesce(output+excluded.output,output,excluded.output),tokens=coalesce(tokens+excluded.tokens,tokens,excluded.tokens)",params![Local::now().format("%Y-%m-%d %H").to_string(),model,self.reason.is_some(),t.is_none(),i,o,t]);
+            let _=db.execute("INSERT INTO usage VALUES(?,?,1,?,?,?,?,?) ON CONFLICT(hour,model) DO UPDATE SET requests=requests+1,failed=failed+excluded.failed,missing=missing+excluded.missing,input=coalesce(input+excluded.input,input,excluded.input),output=coalesce(output+excluded.output,output,excluded.output),tokens=coalesce(tokens+excluded.tokens,tokens,excluded.tokens)",params![Local::now().format("%Y-%m-%d %H").to_string(),model,self.reason.as_deref().is_some_and(|reason| reason != CLIENT_DISCONNECTED),t.is_none(),i,o,t]);
         }
     }
 }

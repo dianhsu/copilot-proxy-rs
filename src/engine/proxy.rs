@@ -127,6 +127,10 @@ fn observe(t: &mut Trace, f: &str, terminal: &mut bool, failed: &mut bool) {
 }
 fn relay(up: reqwest::Response, mut t: Trace, adapt: Option<Convert>) -> Response {
     let status = up.status();
+    // A downstream disconnect must not hide an error already received from upstream.
+    if !status.is_success() {
+        t.reason = Some(format!("upstream_http_{}", status.as_u16()));
+    }
     let headers = up.headers().clone();
     let is_sse = headers
         .get("content-type")
@@ -153,7 +157,10 @@ fn relay(up: reqwest::Response, mut t: Trace, adapt: Option<Convert>) -> Respons
                                 Some(_) => (),
                                 None => { interrupted = true; break 'read }
                             }
-                        } else { observe(&mut t, &frame, &mut terminal, &mut failed); }
+                        } else {
+                            observe(&mut t, &frame, &mut terminal, &mut failed);
+                            if failed { t.reason = Some("upstream_stream_failed".into()); }
+                        }
                     },
                     Err(_) => { interrupted = true; break }
                 }

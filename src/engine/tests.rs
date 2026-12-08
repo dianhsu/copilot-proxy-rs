@@ -156,6 +156,46 @@ fn sqlite_unknown_counts_filters_and_reopen() {
     );
 }
 
+#[test]
+fn client_disconnects_are_logged_but_not_failures() {
+    let dir = tempdir().unwrap();
+    let db = store::Store::open(&dir.path().join("usage.sqlite")).unwrap();
+    for (status, error) in [
+        (499, None),
+        (200, None),
+        (200, Some("upstream_stream_failed")),
+        (503, Some("upstream_http_503")),
+    ] {
+        let mut t = store::Trace::new(db.clone(), "POST", "/v1/responses");
+        t.model = Some("m".into());
+        t.status = status;
+        if let Some(reason) = error {
+            t.reason = Some(reason.into());
+        }
+    }
+    let logs = |errors| {
+        db.report(&json!({"op":"logs", "errors":errors})).unwrap()["rows"]
+            .as_array()
+            .unwrap()
+            .clone()
+    };
+    let all = logs(false);
+    assert_eq!(all.len(), 4);
+    assert_eq!(
+        all.iter()
+            .filter(|r| r["reason"] == "client_disconnected")
+            .count(),
+        2
+    );
+    let errors = logs(true);
+    assert_eq!(errors.len(), 2);
+    assert_eq!(errors[0]["reason"], "upstream_http_503");
+    assert_eq!(errors[1]["reason"], "upstream_stream_failed");
+    let usage = db.report(&json!({"period":"total"})).unwrap();
+    assert_eq!(usage["rows"][0]["requests"], 4);
+    assert_eq!(usage["rows"][0]["failed"], 2);
+}
+
 // Real TCP loopback on both sides: no GitHub account or external network needed.
 #[derive(Default)]
 struct Mock {
