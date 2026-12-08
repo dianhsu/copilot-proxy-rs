@@ -26,8 +26,21 @@ impl Service {
             .truncate(false)
             .write(true)
             .open(dir.join("service.lock"))?;
-        lock.try_lock()
-            .map_err(|_| "已有实例在运行或无法锁定数据目录")?;
+        match lock.try_lock() {
+            Ok(()) => (),
+            Err(std::fs::TryLockError::WouldBlock) => {
+                #[cfg(windows)]
+                return Err(
+                    "已有实例在运行。请关闭本窗口，右键托盘图标选择「退出代理」，然后重新打开。"
+                        .into(),
+                );
+                #[cfg(not(windows))]
+                return Err("已有实例在运行，请先退出再重新打开。".into());
+            }
+            Err(std::fs::TryLockError::Error(e)) => {
+                return Err(format!("无法锁定数据目录：{e}").into());
+            }
+        }
         let mut vault = if std::env::var_os("COPILOT_PROXY_EPHEMERAL").is_none()
             && cfg!(any(target_os = "macos", target_os = "windows"))
         {

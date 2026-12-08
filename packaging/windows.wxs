@@ -3,6 +3,22 @@
     <MajorUpgrade DowngradeErrorMessage="A newer version of Copilot Proxy is installed." />
     <Icon Id="CopilotProxy.exe" SourceFile="packaging/icons/copilot-proxy.ico" />
     <Property Id="ARPPRODUCTICON" Value="CopilotProxy.exe" />
+    <!-- Let Windows identify holders of installed files, including legacy tray instances.
+         Do not terminate processes by image name (portable copies can share that name). -->
+    <Property Id="MSIRMSHUTDOWN" Value="1" />
+    <UI>
+      <Dialog Id="MsiRMFilesInUse" Width="330" Height="160" Title="[ProductName] Setup" KeepModeless="yes">
+        <Control Id="Message" Type="Text" X="12" Y="12" Width="306" Height="35" Text="Setup needs to close the following applications. Finish any active requests before continuing." />
+        <Control Id="Processes" Type="ListBox" X="12" Y="48" Width="306" Height="72" Property="FileInUseProcess" Sunken="yes" />
+        <Control Id="CloseApps" Type="PushButton" X="150" Y="132" Width="88" Height="18" Default="yes" Text="Close and continue">
+          <Publish Event="RMShutdownAndRestart" Value="0" Order="1" />
+          <Publish Event="EndDialog" Value="Return" Order="2" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="244" Y="132" Width="74" Height="18" Cancel="yes" Text="Cancel">
+          <Publish Event="EndDialog" Value="Exit" />
+        </Control>
+      </Dialog>
+    </UI>
     <MediaTemplate EmbedCab="yes" />
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="Copilot Proxy">

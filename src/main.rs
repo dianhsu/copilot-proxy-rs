@@ -9,6 +9,8 @@ mod tray;
 mod tray_window;
 mod ui_icons;
 mod usage_chart;
+#[cfg(windows)]
+mod windows_update;
 use gpui::{prelude::*, *};
 use serde_json::{Value, json};
 use service::Service;
@@ -158,6 +160,22 @@ impl Panel {
             self.state["port"].as_u64().unwrap_or(4141)
         )
     }
+    fn open_update(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self.installer_path.as_deref() else {
+            return;
+        };
+        #[cfg(windows)]
+        match windows_update::launch(path.as_ref()) {
+            Ok(()) => {
+                // Stop accepting requests, join the worker and release service.lock before exiting.
+                drop(self.svc.take());
+                cx.quit();
+            }
+            Err(e) => self.update_message = format!("无法启动安装程序：{e}。当前代理继续运行。"),
+        }
+        #[cfg(not(windows))]
+        cx.open_with_system(path.as_ref());
+    }
     fn poll(&mut self, _w: &mut Window, cx: &mut Context<Self>) {
         while let Some(v) = self.svc.as_ref().and_then(|s| s.events.try_recv().ok()) {
             match v["event"].as_str() {
@@ -192,9 +210,7 @@ impl Panel {
                     self.update_message = text(&v, "message");
                     self.update_tag = v["tag"].as_str().map(str::to_owned);
                     self.installer_path = v["installer"].as_str().map(str::to_owned);
-                    if let Some(path) = &self.installer_path {
-                        cx.open_with_system(path.as_ref());
-                    }
+                    self.open_update(cx);
                 }
                 Some("key") => {
                     if let Some(k) = v["key"].as_str() {
@@ -273,11 +289,7 @@ impl Panel {
                     self.send(json!({"op":"download_update","tag":tag}));
                 }
             }
-            "install_update" => {
-                if let Some(path) = &self.installer_path {
-                    cx.open_with_system(path.as_ref());
-                }
-            }
+            "install_update" => self.open_update(cx),
             "copy" => self.send(json!({"op":"copy"})),
             "url" => {
                 cx.write_to_clipboard(ClipboardItem::new_string(self.url()));
@@ -647,7 +659,11 @@ impl Panel {
                                 r.child(self.button(
                                     "download_update",
                                     Icon::Download,
-                                    "立即更新",
+                                    if cfg!(windows) {
+                                        "立即更新（安装时退出代理）"
+                                    } else {
+                                        "立即更新"
+                                    },
                                     cx,
                                 ))
                             })
@@ -772,6 +788,9 @@ impl Panel {
                     .as_array()
                     .map(Vec::as_slice)
                     .unwrap_or_default(),
+                PERIODS[self.period].0,
+                self.page == 0,
+                data["more"] == true,
             ));
         }
         if let Some(rows) = data["rows"].as_array()
