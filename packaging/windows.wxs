@@ -19,6 +19,13 @@
         </Control>
       </Dialog>
     </UI>
+    <!-- Only the in-app updater opts in. Run in the interactive client after the
+         installation transaction succeeds, never in the elevated execute sequence. -->
+    <CustomAction Id="OpenUpdatedProxy" FileRef="AppExe" ExeCommand="" Return="asyncNoWait" />
+    <InstallUISequence>
+      <Custom Action="OpenUpdatedProxy" After="ExecuteAction"
+              Condition='COPILOTPROXY_REOPEN = "1" AND UILevel = 5 AND NOT Installed AND NOT REMOVE AND NOT REINSTALL' />
+    </InstallUISequence>
     <MediaTemplate EmbedCab="yes" />
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="Copilot Proxy">

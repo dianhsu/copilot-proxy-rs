@@ -33,7 +33,8 @@ fn installer_command(package: &Path) -> io::Result<Command> {
     command
         .arg("/i")
         .arg(std::path::absolute(package)?)
-        .arg("/norestart");
+        .arg("/norestart")
+        .arg("COPILOTPROXY_REOPEN=1");
     Ok(command)
 }
 
@@ -61,7 +62,8 @@ mod tests {
             [
                 std::ffi::OsStr::new("/i"),
                 package.as_os_str(),
-                std::ffi::OsStr::new("/norestart")
+                std::ffi::OsStr::new("/norestart"),
+                std::ffi::OsStr::new("COPILOTPROXY_REOPEN=1")
             ]
         );
     }
