@@ -1,14 +1,23 @@
-//! The chart uses the same filtered page as the detail list; unreported usage is displayed as zero.
+//! Interactive token trend for the current model, period and page.
 use chrono::{Datelike, NaiveDate};
 use gpui::{prelude::*, *};
 use serde_json::Value;
 
 // Keep only observed values in memory. Missing ticks are zero, even across long gaps.
+#[derive(Default)]
+struct Bucket {
+    tokens: u64,
+    input: u64,
+    output: u64,
+    requests: u64,
+    failed: u64,
+    missing: u64,
+}
 struct Series {
     first: i64,
     last: i64,
     labels: [String; 2],
-    observed: std::collections::BTreeMap<i64, u64>,
+    observed: std::collections::BTreeMap<i64, Bucket>,
 }
 fn tick(period: &str, date: chrono::NaiveDateTime) -> i64 {
     match period {
@@ -56,7 +65,18 @@ fn series(
         .iter()
         .filter_map(|row| {
             let t = tick(period, parse_period(period, row["period"].as_str()?)?);
-            Some((t, row["tokens"].as_u64().unwrap_or_default()))
+            let n = |key: &str| row[key].as_u64().unwrap_or_default();
+            Some((
+                t,
+                Bucket {
+                    tokens: n("tokens"),
+                    input: n("input"),
+                    output: n("output"),
+                    requests: n("requests"),
+                    failed: n("failed"),
+                    missing: n("missing"),
+                },
+            ))
         })
         .collect();
     let current = tick(period, now);
@@ -78,7 +98,7 @@ fn series(
 }
 impl Series {
     fn tokens(&self, t: i64) -> u64 {
-        self.observed.get(&t).copied().unwrap_or_default()
+        self.observed.get(&t).map_or(0, |b| b.tokens)
     }
     // If multiple empty buckets occupy the same pixel, drawing them all is redundant.
     // Always retain real samples and their immediate zero neighbours for the line shape.
@@ -94,6 +114,19 @@ impl Series {
             ticks.dedup();
         }
         ticks
+    }
+}
+// Pick among the points actually painted, including downsampled zero buckets.
+fn nearest(ticks: &[i64], fraction: f32) -> usize {
+    let target = ticks[0] as f64
+        + (ticks[ticks.len() - 1] - ticks[0]) as f64 * f64::from(fraction.clamp(0., 1.));
+    let right = ticks
+        .partition_point(|&t| (t as f64) < target)
+        .min(ticks.len() - 1);
+    if right > 0 && target - ticks[right - 1] as f64 <= ticks[right] as f64 - target {
+        right - 1
+    } else {
+        right
     }
 }
 fn axis(n: u64) -> String {
@@ -147,7 +180,7 @@ fn paint_run(points: &[Point<Pixels>], bottom: Pixels, window: &mut Window) {
         ));
     }
 }
-pub fn view(rows: &[Value], period: &str, first_page: bool, more: bool) -> Div {
+pub fn view(rows: &[Value], period: &'static str, first_page: bool, more: bool) -> Div {
     let data = series(
         rows,
         period,
@@ -155,15 +188,70 @@ pub fn view(rows: &[Value], period: &str, first_page: bool, more: bool) -> Div {
         more,
         chrono::Local::now().naive_local(),
     );
-    let max = data.observed.values().copied().max().unwrap_or(0).max(1);
+    let max = data
+        .observed
+        .values()
+        .map(|b| b.tokens)
+        .max()
+        .unwrap_or(0)
+        .max(1);
     let labels = if data.first == data.last {
         vec![data.labels[0].clone()]
     } else {
         data.labels.to_vec()
     };
+    let data = std::rc::Rc::new(data);
+    let hover_data = data.clone();
     let plot = canvas(
-        |_, _, _| (),
-        move |bounds, _, window, _| {
+        move |bounds, window, cx| {
+            let mouse = window.mouse_position();
+            let width = (bounds.size.width - px(8.)).max(px(0.));
+            let ticks = hover_data.visible_ticks(f32::from(width) as usize);
+            let tooltip = if bounds.contains(&mouse) && width > px(0.) {
+                let fraction = f32::from(mouse.x - bounds.left() - px(4.)) / f32::from(width);
+                let index = nearest(&ticks, fraction);
+                let t = ticks[index];
+                let empty = Bucket::default();
+                let b = hover_data.observed.get(&t).unwrap_or(&empty);
+                let mut tip = div()
+                    .flex()
+                    .flex_col()
+                    .px_2()
+                    .py_1()
+                    .rounded_md()
+                    .bg(rgb(super::INK))
+                    .text_color(rgb(0xffffff))
+                    .text_xs()
+                    .child(tick_label(period, t))
+                    .child(format!("总量 {} Token", b.tokens))
+                    .child(format!("输入 {} · 输出 {}", b.input, b.output))
+                    .child(format!(
+                        "请求 {} · 失败 {} · 缺总量 {}",
+                        b.requests, b.failed, b.missing
+                    ))
+                    .into_any_element();
+                let measured = tip.layout_as_root(
+                    size(AvailableSpace::MaxContent, AvailableSpace::MaxContent),
+                    window,
+                    cx,
+                );
+                let x = if mouse.x + px(12.) + measured.width <= bounds.right() {
+                    mouse.x + px(12.)
+                } else {
+                    (mouse.x - px(12.) - measured.width).max(bounds.left())
+                };
+                let y = mouse
+                    .y
+                    .min(bounds.bottom() - measured.height)
+                    .max(bounds.top());
+                tip.prepaint_at(point(x, y), window, cx);
+                Some((index, tip))
+            } else {
+                None
+            };
+            (ticks, tooltip)
+        },
+        move |bounds, (ticks, tooltip), window, cx| {
             let left = bounds.left() + px(4.);
             let top = bounds.top() + px(4.);
             let width = (bounds.size.width - px(8.)).max(px(0.));
@@ -176,7 +264,7 @@ pub fn view(rows: &[Value], period: &str, first_page: bool, more: bool) -> Div {
                 ))
             }
             let mut run = vec![];
-            for tick in data.visible_ticks(f32::from(width) as usize) {
+            for tick in ticks {
                 let x = if data.first == data.last {
                     0.5
                 } else {
@@ -188,6 +276,18 @@ pub fn view(rows: &[Value], period: &str, first_page: bool, more: bool) -> Div {
                 ));
             }
             paint_run(&run, bottom, window);
+            if let Some((index, mut tip)) = tooltip {
+                let p = run[index];
+                window.paint_quad(quad(
+                    Bounds::new(p - point(px(4.), px(4.)), size(px(8.), px(8.))),
+                    px(4.),
+                    rgb(0xffffff),
+                    px(2.),
+                    rgb(super::ACCENT),
+                    BorderStyle::default(),
+                ));
+                tip.paint(window, cx);
+            }
         },
     )
     .size_full();
@@ -213,7 +313,17 @@ pub fn view(rows: &[Value], period: &str, first_page: bool, more: bool) -> Div {
                         .child(axis(max))
                         .child("0"),
                 )
-                .child(div().relative().flex_1().min_w_0().h(px(150.)).child(plot)),
+                .child(
+                    div()
+                        .id("usage-plot")
+                        .relative()
+                        .flex_1()
+                        .min_w_0()
+                        .h(px(150.))
+                        .on_mouse_move(|_, w, _| w.refresh())
+                        .on_hover(|_, w, _| w.refresh())
+                        .child(plot),
+                ),
         )
         .child(
             div()
@@ -230,6 +340,14 @@ pub fn view(rows: &[Value], period: &str, first_page: bool, more: bool) -> Div {
 mod tests {
     use super::{parse_period, series, tick_label};
     use serde_json::json;
+    #[test]
+    fn nearest_selects_visible_points() {
+        let ticks = [10, 12, 20];
+        for (f, i) in [(-0.2, 0), (0.2, 1), (0.55, 1), (0.8, 2), (1.2, 2)] {
+            assert_eq!(super::nearest(&ticks, f), i);
+        }
+        assert_eq!(super::nearest(&[7], 0.5), 0);
+    }
     #[test]
     fn fills_every_bucket_between_records() {
         for (period, a, mid, b) in [

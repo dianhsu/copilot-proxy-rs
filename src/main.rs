@@ -926,7 +926,7 @@ impl Panel {
         );
         let trend = stats && PERIODS[self.period].0 != "total";
         if trend {
-            view = view.child(usage_chart::view(
+            return view.child(usage_chart::view(
                 data["rows"]
                     .as_array()
                     .map(Vec::as_slice)
@@ -956,7 +956,8 @@ impl Panel {
                     )
                 } else {
                     format!(
-                        "{} {}  ·  HTTP {}  ·  {} ms  ·  {}\n{}  {}  ·  {}",
+                        "开始：{}（本地时间）\n{} {}  ·  HTTP {}  ·  {} ms  ·  {}\n{}  {}  ·  {}",
+                        request_time(r["started"].as_i64()),
                         text(r, "method"),
                         text(r, "path"),
                         r["status"],
@@ -982,13 +983,19 @@ impl Panel {
             }
             view
         } else {
-            if trend {
-                view
-            } else {
-                view.child("暂无记录")
-            }
+            view.child("暂无记录")
         }
     }
+}
+fn request_time(started_ms: Option<i64>) -> String {
+    started_ms
+        .and_then(chrono::DateTime::from_timestamp_millis)
+        .map(|utc| {
+            utc.with_timezone(&chrono::Local)
+                .format("%Y-%m-%d %H:%M:%S%.3f")
+                .to_string()
+        })
+        .unwrap_or_else(|| "—".into())
 }
 fn text(v: &Value, k: &str) -> String {
     v[k].as_str().unwrap_or("").into()
@@ -1139,4 +1146,20 @@ fn main() {
         .expect("无法打开 GPUI 窗口");
         cx.activate(true);
     })
+}
+
+#[cfg(test)]
+mod request_log_tests {
+    #[test]
+    fn displays_local_request_start_to_milliseconds() {
+        let local = chrono::DateTime::parse_from_rfc3339("2026-12-09T01:02:03.456Z")
+            .unwrap()
+            .with_timezone(&chrono::Local);
+        assert_eq!(
+            super::request_time(Some(local.timestamp_millis())),
+            format!("{}.456", local.format("%Y-%m-%d %H:%M:%S"))
+        );
+        assert_eq!(super::request_time(None), "—");
+        assert_eq!(super::request_time(Some(i64::MAX)), "—");
+    }
 }
