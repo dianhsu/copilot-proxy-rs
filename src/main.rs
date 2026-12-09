@@ -949,9 +949,9 @@ impl Panel {
                             .unwrap_or("总计"),
                         r["requests"],
                         r["failed"],
-                        num(r, "input"),
-                        num(r, "output"),
-                        num(r, "tokens"),
+                        token_count(r, "input"),
+                        token_count(r, "output"),
+                        token_count(r, "tokens"),
                         r["missing"]
                     )
                 } else {
@@ -1000,8 +1000,8 @@ fn request_time(started_ms: Option<i64>) -> String {
 fn text(v: &Value, k: &str) -> String {
     v[k].as_str().unwrap_or("").into()
 }
-fn num(v: &Value, k: &str) -> String {
-    v[k].as_u64().unwrap_or_default().to_string()
+fn token_count(v: &Value, k: &str) -> String {
+    usage_chart::compact_tokens(v[k].as_u64().unwrap_or_default())
 }
 // Keep the indicator footprint and label stable while only the halo breathes.
 fn status_line(id: &'static str, active: bool, color: u32, label: impl Into<SharedString>) -> Div {

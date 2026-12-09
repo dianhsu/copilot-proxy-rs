@@ -129,14 +129,26 @@ fn nearest(ticks: &[i64], fraction: f32) -> usize {
         right
     }
 }
-fn axis(n: u64) -> String {
-    if n >= 1_000_000 {
-        format!("{:.1}M", n as f64 / 1e6)
-    } else if n >= 1000 {
-        format!("{:.1}k", n as f64 / 1e3)
-    } else {
-        n.to_string()
+/// Decimal token units, rounded to hundredths for display only.
+pub(crate) fn compact_tokens(n: u64) -> String {
+    if n < 1000 {
+        return n.to_string();
     }
+    let mut scale = 1000_u128;
+    for unit in ["K", "M", "B", "T"] {
+        let hundredths = (u128::from(n) * 100 + scale / 2) / scale;
+        if hundredths < 100_000 || unit == "T" {
+            let whole = hundredths / 100;
+            let fraction = hundredths % 100;
+            return match fraction {
+                0 => format!("{whole}{unit}"),
+                f if f % 10 == 0 => format!("{whole}.{}{unit}", f / 10),
+                f => format!("{whole}.{f:02}{unit}"),
+            };
+        }
+        scale *= 1000;
+    }
+    unreachable!("T is the largest display unit")
 }
 fn paint_run(points: &[Point<Pixels>], bottom: Pixels, window: &mut Window) {
     let (Some(first), Some(last)) = (points.first(), points.last()) else {
@@ -223,8 +235,12 @@ pub fn view(rows: &[Value], period: &'static str, first_page: bool, more: bool) 
                     .text_color(rgb(0xffffff))
                     .text_xs()
                     .child(tick_label(period, t))
-                    .child(format!("总量 {} Token", b.tokens))
-                    .child(format!("输入 {} · 输出 {}", b.input, b.output))
+                    .child(format!("总量 {} Token", compact_tokens(b.tokens)))
+                    .child(format!(
+                        "输入 {} · 输出 {}",
+                        compact_tokens(b.input),
+                        compact_tokens(b.output)
+                    ))
                     .child(format!(
                         "请求 {} · 失败 {} · 缺总量 {}",
                         b.requests, b.failed, b.missing
@@ -310,7 +326,7 @@ pub fn view(rows: &[Value], period: &'static str, first_page: bool, more: bool) 
                         .justify_between()
                         .text_xs()
                         .text_color(rgb(0x667b83))
-                        .child(axis(max))
+                        .child(compact_tokens(max))
                         .child("0"),
                 )
                 .child(
@@ -340,6 +356,26 @@ pub fn view(rows: &[Value], period: &'static str, first_page: bool, more: bool) 
 mod tests {
     use super::{parse_period, series, tick_label};
     use serde_json::json;
+    #[test]
+    fn formats_decimal_token_units() {
+        for (n, expected) in [
+            (0, "0"),
+            (999, "999"),
+            (1000, "1K"),
+            (1050, "1.05K"),
+            (1245, "1.25K"),
+            (12000, "12K"),
+            (999994, "999.99K"),
+            (999995, "1M"),
+            (1_000_000, "1M"),
+            (17_400_000, "17.4M"),
+            (1_000_000_000, "1B"),
+            (2_500_000_000_000, "2.5T"),
+            (u64::MAX, "18446744.07T"),
+        ] {
+            assert_eq!(super::compact_tokens(n), expected);
+        }
+    }
     #[test]
     fn nearest_selects_visible_points() {
         let ticks = [10, 12, 20];
