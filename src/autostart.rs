@@ -1,8 +1,6 @@
 //! Per-user login autostart management across macOS, Windows, and Linux.
 use anyhow::{Context, Result};
-#[cfg(not(windows))]
-use std::path::Path;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub const AUTOSTART_ARG: &str = "--autostart";
 #[cfg(any(target_os = "macos", test))]
@@ -101,7 +99,7 @@ fn linux_desktop_path(config_dir: &Path) -> PathBuf {
     config_dir.join("autostart").join(LINUX_DESKTOP_FILE)
 }
 
-#[cfg(not(windows))]
+#[cfg(any(not(windows), test))]
 fn write_file_atomically(path: &Path, content: &str) -> Result<()> {
     let parent = path.parent().context("无效的自启动路径")?;
     std::fs::create_dir_all(parent)
@@ -113,7 +111,7 @@ fn write_file_atomically(path: &Path, content: &str) -> Result<()> {
     Ok(())
 }
 
-#[cfg(not(windows))]
+#[cfg(any(not(windows), test))]
 fn remove_file_if_exists(path: &Path) -> Result<()> {
     match std::fs::remove_file(path) {
         Ok(()) => Ok(()),
