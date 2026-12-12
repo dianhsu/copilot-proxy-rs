@@ -1,5 +1,6 @@
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 #![recursion_limit = "256"]
+mod autostart;
 mod codex_config;
 mod engine;
 mod service;
@@ -56,6 +57,7 @@ struct Panel {
     editing: Option<&'static str>,
     draft: String,
     focus: FocusHandle,
+    autostart: bool,
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     tray: Option<tray::Tray>,
 }
@@ -71,6 +73,7 @@ const INLINE_MODEL_LIMIT: usize = 3;
 
 #[derive(Clone, Copy)]
 enum Choice {
+    Autostart,
     StartProxy,
     CodexModel,
     DefaultPeriod,
@@ -82,6 +85,7 @@ enum Choice {
 impl Choice {
     fn id(self) -> &'static str {
         match self {
+            Self::Autostart => "autostart",
             Self::StartProxy => "start_proxy",
             Self::DefaultPeriod => "usage_period",
             Self::DefaultLogs => "errors_only",
@@ -93,7 +97,7 @@ impl Choice {
     }
 }
 impl Panel {
-    fn new(w: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(autostart_launch: bool, w: &mut Window, cx: &mut Context<Self>) -> Self {
         let (svc, message) = match Service::start() {
             Ok(s) => (Some(s), "正在启动代理…".into()),
             Err(e) => (None, e.to_string()),
@@ -106,13 +110,30 @@ impl Panel {
                 cx.hide();
                 false
             });
+            if autostart_launch {
+                cx.hide();
+            }
+        } else if autostart_launch {
+            cx.activate(true);
+            w.activate_window();
         }
         #[cfg(windows)]
         if tray.is_some() {
             w.on_window_should_close(cx, |w, _| !tray_window::hide(w));
+            if autostart_launch {
+                tray_window::hide(w);
+            }
+        } else if autostart_launch {
+            tray_window::restore(w);
+            cx.activate(true);
+            w.activate_window();
         }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        let _ = autostart_launch;
         let focus = cx.focus_handle();
-        focus.focus(w);
+        if !autostart_launch {
+            focus.focus(w);
+        }
         w.spawn(cx, {
             let this = cx.weak_entity();
             async move |cx| {
@@ -151,6 +172,7 @@ impl Panel {
             editing: None,
             draft: String::new(),
             focus,
+            autostart: autostart::is_enabled(),
             #[cfg(any(target_os = "macos", target_os = "windows"))]
             tray,
         }
@@ -318,6 +340,9 @@ impl Panel {
         match id {
             id if NAV.iter().any(|(key, _)| *key == id) => {
                 self.tab = NAV.iter().position(|(key, _)| *key == id).unwrap();
+                if self.tab == 3 {
+                    self.autostart = autostart::is_enabled();
+                }
                 self.editing = None;
                 self.models_expanded = false;
                 self.load()
@@ -434,6 +459,25 @@ impl Panel {
     }
     fn select(&mut self, group: Choice, value: &str) {
         match group {
+            Choice::Autostart => {
+                let enabled = value == "on";
+                match autostart::set_enabled(enabled) {
+                    Ok(()) => {
+                        self.autostart = enabled;
+                        self.message = if enabled {
+                            "已开启开机启动"
+                        } else {
+                            "已关闭开机启动"
+                        }
+                        .into();
+                    }
+                    Err(e) => {
+                        self.autostart = autostart::is_enabled();
+                        self.message = format!("开机启动设置失败：{e}");
+                    }
+                }
+                return;
+            }
             Choice::CodexModel => {
                 self.setup.selected = value.to_owned();
                 return;
@@ -835,6 +879,13 @@ impl Panel {
                     })
                     .child(numeric("timeout_seconds", "上游请求超时", " 秒"))
                     .child(self.choices(
+                        Choice::Autostart,
+                        "开机自动启动",
+                        &SWITCH,
+                        if self.autostart { "on" } else { "off" },
+                        cx,
+                    ))
+                    .child(self.choices(
                         Choice::StartProxy,
                         "打开应用时启动代理",
                         &SWITCH,
@@ -1129,23 +1180,32 @@ fn main() {
             }
         }
     }
-    Application::new().with_assets(ui_icons::Icons).run(|cx| {
-        cx.on_window_closed(|cx| cx.quit()).detach();
-        let bounds = Bounds::centered(None, size(px(820.), px(690.)), cx);
-        cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("Copilot 本地代理".into()),
+    let autostart_launch = std::env::args_os()
+        .skip(1)
+        .any(|arg| arg == std::ffi::OsStr::new(autostart::AUTOSTART_ARG));
+    Application::new()
+        .with_assets(ui_icons::Icons)
+        .run(move |cx| {
+            cx.on_window_closed(|cx| cx.quit()).detach();
+            let bounds = Bounds::centered(None, size(px(820.), px(690.)), cx);
+            cx.open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    titlebar: Some(TitlebarOptions {
+                        title: Some("Copilot 本地代理".into()),
+                        ..Default::default()
+                    }),
+                    show: !(autostart_launch
+                        && cfg!(any(target_os = "macos", target_os = "windows"))),
                     ..Default::default()
-                }),
-                ..Default::default()
-            },
-            |w, cx| cx.new(|cx| Panel::new(w, cx)),
-        )
-        .expect("无法打开 GPUI 窗口");
-        cx.activate(true);
-    })
+                },
+                |w, cx| cx.new(|cx| Panel::new(autostart_launch, w, cx)),
+            )
+            .expect("无法打开 GPUI 窗口");
+            if !autostart_launch {
+                cx.activate(true);
+            }
+        })
 }
 
 #[cfg(test)]
