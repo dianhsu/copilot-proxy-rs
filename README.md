@@ -9,7 +9,7 @@
 | 平台 | 安装方式 | 卸载方式 |
 | --- | --- | --- |
 | macOS Apple 芯片 | 打开 `.dmg`，将 Copilot Proxy 拖入 Applications | 退出后将应用移至废纸篓 |
-| Windows x64 / ARM64 | 双击相应 `.msi`，安装后从开始菜单启动 | 系统设置 → 应用 → 已安装的应用 |
+| Windows x64 / ARM64 | 双击相应 `.msi`，安装完成后可勾选「Create a desktop shortcut」并点击「Finish」，也可从开始菜单启动 | 系统设置 → 应用 → 已安装的应用 |
 | Linux x64 / ARM64 | 在下载目录执行 `sudo apt install ./copilot-proxy-v<版本号>-linux-x64.deb`（替换为实际下载的文件名），从应用菜单启动 | `sudo apt remove copilot-proxy-rs` |
 
 Linux 包以 Ubuntu 24.04 为构建基线；较旧发行版可能无法满足运行库版本。Windows 安装包未做 Authenticode 签名；macOS 应用使用 ad-hoc 签名，未公证。安装包不负责删除用户保存的配置、凭据或历史数据。

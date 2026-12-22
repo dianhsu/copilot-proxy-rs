@@ -12,6 +12,8 @@ mod tray_window;
 mod ui_icons;
 mod usage_chart;
 #[cfg(windows)]
+mod windows_shortcut;
+#[cfg(windows)]
 mod windows_update;
 use gpui::{prelude::*, *};
 use serde_json::{Value, json};
@@ -1167,8 +1169,13 @@ impl Render for Panel {
     }
 }
 fn main() {
-    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(codex_config::TOKEN_ARG))
-    {
+    let arg = std::env::args_os().nth(1);
+    #[cfg(windows)]
+    if arg.as_deref() == Some(std::ffi::OsStr::new("--create-desktop-shortcut")) {
+        windows_shortcut::create_from_installer();
+        return;
+    }
+    if arg.as_deref() == Some(std::ffi::OsStr::new(codex_config::TOKEN_ARG)) {
         match service::codex_key() {
             Ok(key) => {
                 println!("{key}");

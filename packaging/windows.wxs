@@ -7,6 +7,15 @@
          Do not terminate processes by image name (portable copies can share that name). -->
     <Property Id="MSIRMSHUTDOWN" Value="1" />
     <UI>
+      <Dialog Id="InstallComplete" Width="300" Height="115" Title="[ProductName] Setup">
+        <Control Id="Message" Type="Text" X="16" Y="16" Width="268" Height="20" Text="[ProductName] has been installed successfully." />
+        <Control Id="DesktopShortcut" Type="CheckBox" X="16" Y="44" Width="268" Height="18"
+                 Property="CreateDesktopShortcut" CheckBoxValue="1" Text="Create a desktop shortcut" />
+        <Control Id="Finish" Type="PushButton" X="210" Y="83" Width="74" Height="18" Default="yes" Cancel="yes" Text="Finish">
+          <Publish Event="DoAction" Value="CreateShortcut" Condition='CreateDesktopShortcut = "1"' Order="1" />
+          <Publish Event="EndDialog" Value="Return" Order="2" />
+        </Control>
+      </Dialog>
       <Dialog Id="MsiRMFilesInUse" Width="330" Height="160" Title="[ProductName] Setup" KeepModeless="yes">
         <Control Id="Message" Type="Text" X="12" Y="12" Width="306" Height="35" Text="Setup needs to close the following applications. Finish any active requests before continuing." />
         <Control Id="Processes" Type="ListBox" X="12" Y="48" Width="306" Height="72" Property="FileInUseProcess" Sunken="yes" />
@@ -19,11 +28,14 @@
         </Control>
       </Dialog>
     </UI>
-    <!-- Only the in-app updater opts in. Run in the interactive client after the
-         installation transaction succeeds, never in the elevated execute sequence. -->
+    <!-- Wait for the shortcut helper in the interactive user's session. Only
+         the in-app updater opts in to reopening the app after Finish. -->
+    <CustomAction Id="CreateShortcut" FileRef="AppExe" ExeCommand="--create-desktop-shortcut" Return="check" />
     <CustomAction Id="OpenUpdatedProxy" FileRef="AppExe" ExeCommand="" Return="asyncNoWait" />
     <InstallUISequence>
-      <Custom Action="OpenUpdatedProxy" After="ExecuteAction"
+      <Show Dialog="InstallComplete" After="ExecuteAction"
+            Condition="UILevel = 5 AND NOT Installed AND NOT REMOVE AND NOT REINSTALL" />
+      <Custom Action="OpenUpdatedProxy" After="InstallComplete"
               Condition='COPILOTPROXY_REOPEN = "1" AND UILevel = 5 AND NOT Installed AND NOT REMOVE AND NOT REINSTALL' />
     </InstallUISequence>
     <MediaTemplate EmbedCab="yes" />
